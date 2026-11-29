@@ -749,7 +749,7 @@ button:disabled {
   }
 }
 
-/* Login Page Modern Desktop Experience */
+/* Login Page Futuristic Cyber Experience */
 .login-container {
   display: flex;
   min-height: 100vh;
@@ -757,9 +757,34 @@ button:disabled {
   flex: 1;
   align-items: center;
   justify-content: center;
-  background: radial-gradient(circle at 15% 15%, rgba(53, 167, 230, 0.12) 0%, rgba(253, 250, 242, 1) 70%);
+  background-color: #060913;
+  background-image: 
+    radial-gradient(circle at 50% 0%, rgba(14, 165, 233, 0.22) 0%, transparent 60%),
+    radial-gradient(circle at 90% 90%, rgba(99, 102, 241, 0.18) 0%, transparent 55%),
+    linear-gradient(rgba(56, 189, 248, 0.04) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(56, 189, 248, 0.04) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 46px 46px, 46px 46px;
   padding: 2rem 1.5rem;
   box-sizing: border-box;
+  position: relative;
+  overflow: hidden;
+}
+
+/* Full-page interactive constellation canvas - DESKTOP ONLY */
+.futuristic-desktop-canvas {
+  display: block;
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 1;
+}
+
+@media (max-width: 768px) {
+  .futuristic-desktop-canvas {
+    display: none !important;
+  }
 }
 
 .login-shell {
@@ -767,12 +792,15 @@ button:disabled {
   grid-template-columns: 1fr;
   width: 100%;
   max-width: 440px;
-  background: var(--panel-bg);
-  border-radius: 16px;
-  box-shadow: 0 20px 45px rgba(0, 0, 0, 0.08), 0 1px 3px rgba(0, 0, 0, 0.05);
-  border: 1px solid var(--border-color);
+  background: rgba(255, 255, 255, 0.98);
+  border-radius: 18px;
+  box-shadow: 0 25px 60px rgba(0, 0, 0, 0.65), 0 0 35px rgba(14, 165, 233, 0.18);
+  border: 1px solid rgba(56, 189, 248, 0.35);
   overflow: hidden;
   transition: all 0.3s ease;
+  position: relative;
+  z-index: 10;
+  backdrop-filter: blur(20px);
 }
 
 @media (min-width: 960px) {
@@ -799,13 +827,14 @@ button:disabled {
 
 .login-showcase-side {
   display: none;
-  background: linear-gradient(145deg, #0f172a 0%, #1e293b 100%);
+  background: linear-gradient(145deg, #070d19 0%, #0f172a 100%);
   color: #ffffff;
   padding: 3rem 2.5rem;
   flex-direction: column;
   justify-content: space-between;
   position: relative;
   overflow: hidden;
+  border-left: 1px solid rgba(56, 189, 248, 0.2);
 }
 
 @media (min-width: 960px) {
@@ -834,7 +863,7 @@ button:disabled {
 .login-input-group input:focus {
   outline: none;
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px rgba(53, 167, 230, 0.18);
+  box-shadow: 0 0 0 3px rgba(53, 167, 230, 0.22), 0 0 15px rgba(56, 189, 248, 0.2);
   background: #ffffff;
 }
 
@@ -865,9 +894,9 @@ button:disabled {
 
 .login-feature-card {
   background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(56, 189, 248, 0.15);
   border-radius: 10px;
-  padding: 0.9rem 1.15rem;
+  padding: 0.95rem 1.15rem;
   margin-bottom: 0.85rem;
   transition: all 0.25s ease;
   backdrop-filter: blur(10px);
@@ -875,9 +904,9 @@ button:disabled {
 
 .login-feature-card:hover {
   background: rgba(255, 255, 255, 0.09);
-  border-color: rgba(53, 167, 230, 0.4);
+  border-color: rgba(56, 189, 248, 0.45);
   transform: translateY(-2px);
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.25);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35), 0 0 16px rgba(56, 189, 248, 0.15);
 }
 
 @keyframes pulse-green {
