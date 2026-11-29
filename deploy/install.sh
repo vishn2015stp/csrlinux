@@ -110,7 +110,9 @@ chown -R "$APP_USER:$APP_USER" "$APP_DIR"
 git config --global --add safe.directory "$APP_DIR" >/dev/null 2>&1 || true
 
 # ------------------------------------------------------------------ database
-log "Waiting for PostgreSQL..."
+log "Enabling and waiting for PostgreSQL..."
+systemctl enable postgresql >/dev/null 2>&1 || true
+systemctl start postgresql >/dev/null 2>&1 || true
 for _ in $(seq 1 30); do
     pg_isready -h "$DB_HOST" -p "$DB_PORT" >/dev/null 2>&1 && break
     sleep 1

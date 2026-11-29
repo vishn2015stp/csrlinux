@@ -110,6 +110,22 @@ async function reconfigure(newConnectionString, newSsl) {
 
 let dbInitPromise = null;
 
+async function waitForPostgres(maxAttempts = 20, delayMs = 2000) {
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        try {
+            await pool.query('SELECT 1');
+            return true;
+        } catch (err) {
+            console.log(`[db] PostgreSQL not ready yet (${err.message}). Retrying in ${delayMs / 1000}s (attempt ${attempt}/${maxAttempts})...`);
+            if (attempt === maxAttempts) {
+                throw err;
+            }
+            await new Promise(res => setTimeout(res, delayMs));
+        }
+    }
+    return false;
+}
+
 function ensureInitialized() {
     if (!dbInitPromise) {
         dbInitPromise = (async () => {
@@ -117,6 +133,9 @@ function ensureInitialized() {
                 if (!currentConnectionString) {
                     throw new Error("SUPABASE_DB_URL / DATABASE_URL environment variable is not defined. Set your Supabase PostgreSQL connection string.");
                 }
+
+                // Wait for PostgreSQL to finish starting up / crash recovery
+                await waitForPostgres(20, 2000);
 
                 // Create tables in Supabase PostgreSQL
                 await pool.query(`
@@ -332,6 +351,7 @@ function ensureInitialized() {
                 return { success: true };
             } catch (err) {
                 console.error("Database initialization failed:", err.message);
+                dbInitPromise = null;
                 return { success: false, error: err.message };
             }
         })();

@@ -1049,7 +1049,13 @@ app.use((req, res, next) => {
 
 // Start local listener if not running as a Vercel Serverless Function
 if (!process.env.VERCEL) {
-    db.ensureInitialized().then(() => {
+    db.ensureInitialized().then((initRes) => {
+        if (initRes && !initRes.success) {
+            console.error("Fatal: Database initialization failed:", initRes.error);
+            console.error("Exiting process so systemd can restart after PostgreSQL is ready.");
+            process.exit(1);
+        }
+
         const sslKey = process.env.SSL_KEY_PATH;
         const sslCert = process.env.SSL_CERT_PATH;
         let server;
@@ -1070,7 +1076,10 @@ if (!process.env.VERCEL) {
                 console.log(`Access locally: http://localhost:${PORT}`);
             });
         }
-    }).catch(console.error);
+    }).catch((err) => {
+        console.error("Fatal startup error:", err);
+        process.exit(1);
+    });
 }
 
 module.exports = app;
