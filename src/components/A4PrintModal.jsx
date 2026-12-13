@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { Printer, X, FileText, CheckCircle, ShieldCheck } from 'lucide-react';
 import { numberToWords } from '../lib/numberToWords';
+import { formatINR } from '../lib/formatters';
 
 export default function A4PrintModal({
     isOpen,
@@ -47,33 +48,66 @@ export default function A4PrintModal({
         }
     }
 
-    // Calculations
-    const serviceFee = parseFloat(invoice.service_fees) || 0;
-    const sparesTotal = sparesList.reduce((sum, s) => {
-        const itemQty = parseFloat(s.qty) || 1;
-        const itemPrice = s.unit_price !== undefined ? parseFloat(s.unit_price) : (parseFloat(s.cost) || 0);
-        return sum + (s.cost !== undefined && s.unit_price === undefined ? parseFloat(s.cost) : (itemQty * itemPrice));
-    }, 0);
-
-    const taxableAmount = serviceFee + sparesTotal;
+    // Calculations (Supports both per-line GST items and legacy global-rate invoices)
     const gstRate = invoice.gst_rate !== undefined ? parseFloat(invoice.gst_rate) : (parseFloat(config.defaultGstRate) || 18);
     const gstType = invoice.gst_type || 'CGST_SGST'; // 'CGST_SGST' | 'IGST' | 'NONE'
+    const isGstInclusive = Boolean(invoice.gst_inclusive);
+
+    const serviceFee = parseFloat(invoice.service_fees) || 0;
+    const serviceFeeTax = (gstType !== 'NONE' && serviceFee > 0 && gstRate > 0)
+        ? Math.round((serviceFee * gstRate / 100) * 100) / 100
+        : 0;
+
+    const normalizedLines = sparesList.map((s) => {
+        const qty = parseFloat(s.qty) || 1;
+        const unitPrice = s.unit_price !== undefined ? parseFloat(s.unit_price) : (parseFloat(s.cost) || 0);
+        const itemGstRate = s.gst_rate !== undefined ? parseFloat(s.gst_rate) : gstRate;
+
+        let itemTaxable;
+        let itemTax;
+        let itemTotal;
+
+        if (s.taxable !== undefined && s.tax !== undefined) {
+            itemTaxable = parseFloat(s.taxable) || 0;
+            itemTax = gstType === 'NONE' ? 0 : (parseFloat(s.tax) || 0);
+            itemTotal = itemTaxable + itemTax;
+        } else {
+            itemTaxable = s.cost !== undefined && s.unit_price === undefined ? (parseFloat(s.cost) || 0) : (qty * unitPrice);
+            itemTax = (gstType !== 'NONE' && itemGstRate > 0) ? (itemTaxable * itemGstRate) / 100 : 0;
+            itemTotal = itemTaxable + itemTax;
+        }
+
+        return {
+            ...s,
+            qty,
+            unitPrice,
+            itemHsn: s.hsn || s.hsn_code || '8473',
+            itemGstRate: gstType === 'NONE' ? 0 : itemGstRate,
+            itemTaxable: Math.round(itemTaxable * 100) / 100,
+            itemTax: Math.round(itemTax * 100) / 100,
+            itemTotal: Math.round(itemTotal * 100) / 100
+        };
+    });
+
+    const sparesTotal = normalizedLines.reduce((sum, l) => sum + l.itemTaxable, 0);
+    const sparesTaxTotal = normalizedLines.reduce((sum, l) => sum + l.itemTax, 0);
+
+    const taxableAmount = Math.round((serviceFee + sparesTotal) * 100) / 100;
+    let totalTax = gstType === 'NONE' ? 0 : Math.round((serviceFeeTax + sparesTaxTotal) * 100) / 100;
 
     let cgstAmount = 0;
     let sgstAmount = 0;
     let igstAmount = 0;
-    let totalTax = 0;
 
-    if (gstType === 'CGST_SGST' && gstRate > 0) {
-        cgstAmount = Math.round((taxableAmount * (gstRate / 2) / 100) * 100) / 100;
-        sgstAmount = Math.round((taxableAmount * (gstRate / 2) / 100) * 100) / 100;
-        totalTax = cgstAmount + sgstAmount;
-    } else if (gstType === 'IGST' && gstRate > 0) {
-        igstAmount = Math.round((taxableAmount * gstRate / 100) * 100) / 100;
-        totalTax = igstAmount;
+    if (gstType === 'CGST_SGST' && totalTax > 0) {
+        cgstAmount = Math.round((totalTax / 2) * 100) / 100;
+        sgstAmount = Math.round((totalTax - cgstAmount) * 100) / 100;
+    } else if (gstType === 'IGST' && totalTax > 0) {
+        igstAmount = totalTax;
     }
 
-    const grandTotal = taxableAmount + totalTax;
+    const roundOff = invoice.round_off !== undefined ? (parseFloat(invoice.round_off) || 0) : 0;
+    const grandTotal = Math.round((taxableAmount + cgstAmount + sgstAmount + igstAmount + roundOff) * 100) / 100;
     const todayStr = new Date().toLocaleDateString('en-GB').replace(/\//g, '-');
     const validUntilDate = new Date(Date.now() + 15 * 24 * 60 * 60 * 1000).toLocaleDateString('en-GB').replace(/\//g, '-');
 
@@ -279,6 +313,7 @@ export default function A4PrintModal({
                         {config.showCustomerPhone && <div><b>Phone:</b> {customer.phone}</div>}
                         {customer.email && <div><b>Email:</b> {customer.email}</div>}
                         {customer.address && <div><b>Address:</b> {customer.address}</div>}
+                        {invoice.place_of_supply && <div><b>Place of Supply:</b> {invoice.place_of_supply}</div>}
                         {invoice.customer_gstin && <div><b>Customer GSTIN:</b> {invoice.customer_gstin}</div>}
                     </div>
 
@@ -394,45 +429,38 @@ export default function A4PrintModal({
                                         <td style={{ padding: '6px 6px', textAlign: 'center' }}>1</td>
                                         <td style={{ padding: '6px 6px', textAlign: 'right' }}>{serviceFee.toFixed(2)}</td>
                                         <td style={{ padding: '6px 6px', textAlign: 'right' }}>{serviceFee.toFixed(2)}</td>
-                                        <td style={{ padding: '6px 6px', textAlign: 'center' }}>{gstRate}%</td>
+                                        <td style={{ padding: '6px 6px', textAlign: 'center' }}>{gstType === 'NONE' ? 0 : gstRate}%</td>
                                         <td style={{ padding: '6px 6px', textAlign: 'right' }}>
-                                            {((serviceFee * gstRate) / 100).toFixed(2)}
+                                            {serviceFeeTax.toFixed(2)}
                                         </td>
                                         <td style={{ padding: '6px 6px', textAlign: 'right', fontWeight: 'bold' }}>
-                                            {(serviceFee * (1 + gstRate / 100)).toFixed(2)}
+                                            {(serviceFee + serviceFeeTax).toFixed(2)}
                                         </td>
                                     </tr>
                                 )}
 
-                                {/* Spare Parts Items */}
-                                {sparesList.map((spare, idx) => {
-                                    const qty = parseFloat(spare.qty) || 1;
-                                    const unitPrice = spare.unit_price !== undefined ? parseFloat(spare.unit_price) : (parseFloat(spare.cost) || 0);
-                                    const itemTaxable = spare.cost !== undefined && spare.unit_price === undefined ? parseFloat(spare.cost) : (qty * unitPrice);
-                                    const itemHsn = spare.hsn || spare.hsn_code || '8473';
-                                    const itemGstRate = spare.gst_rate !== undefined ? parseFloat(spare.gst_rate) : gstRate;
-                                    const itemTax = (itemTaxable * itemGstRate) / 100;
-                                    const itemTotal = itemTaxable + itemTax;
-
-                                    return (
-                                        <tr key={idx} style={{ borderBottom: '1px solid #e2e8f0' }}>
-                                            <td style={{ padding: '6px 6px', textAlign: 'center' }}>{serviceFee > 0 ? idx + 2 : idx + 1}</td>
-                                            <td style={{ padding: '6px 6px' }}>
-                                                <b>{spare.name}</b>
-                                                {spare.warranty && (
-                                                    <div style={{ fontSize: '10px', color: '#059669' }}>Warranty: {spare.warranty}</div>
-                                                )}
-                                            </td>
-                                            <td style={{ padding: '6px 6px', textAlign: 'center' }}>{itemHsn}</td>
-                                            <td style={{ padding: '6px 6px', textAlign: 'center' }}>{qty}</td>
-                                            <td style={{ padding: '6px 6px', textAlign: 'right' }}>{unitPrice.toFixed(2)}</td>
-                                            <td style={{ padding: '6px 6px', textAlign: 'right' }}>{itemTaxable.toFixed(2)}</td>
-                                            <td style={{ padding: '6px 6px', textAlign: 'center' }}>{itemGstRate}%</td>
-                                            <td style={{ padding: '6px 6px', textAlign: 'right' }}>{itemTax.toFixed(2)}</td>
-                                            <td style={{ padding: '6px 6px', textAlign: 'right', fontWeight: 'bold' }}>{itemTotal.toFixed(2)}</td>
-                                        </tr>
-                                    );
-                                })}
+                                {/* Spare Parts / Line Items */}
+                                {normalizedLines.map((spare, idx) => (
+                                    <tr key={idx} style={{ borderBottom: '1px solid #e2e8f0' }}>
+                                        <td style={{ padding: '6px 6px', textAlign: 'center' }}>{serviceFee > 0 ? idx + 2 : idx + 1}</td>
+                                        <td style={{ padding: '6px 6px' }}>
+                                            <b>{spare.name}</b>
+                                            {spare.warranty && (
+                                                <div style={{ fontSize: '10px', color: '#059669' }}>Warranty: {spare.warranty}</div>
+                                            )}
+                                        </td>
+                                        <td style={{ padding: '6px 6px', textAlign: 'center' }}>{spare.itemHsn}</td>
+                                        <td style={{ padding: '6px 6px', textAlign: 'center' }}>{spare.qty}</td>
+                                        <td style={{ padding: '6px 6px', textAlign: 'right' }}>
+                                            {spare.unitPrice.toFixed(2)}
+                                            {isGstInclusive && <div style={{ fontSize: '9px', color: '#64748b' }}>(Incl.)</div>}
+                                        </td>
+                                        <td style={{ padding: '6px 6px', textAlign: 'right' }}>{spare.itemTaxable.toFixed(2)}</td>
+                                        <td style={{ padding: '6px 6px', textAlign: 'center' }}>{spare.itemGstRate}%</td>
+                                        <td style={{ padding: '6px 6px', textAlign: 'right' }}>{spare.itemTax.toFixed(2)}</td>
+                                        <td style={{ padding: '6px 6px', textAlign: 'right', fontWeight: 'bold' }}>{spare.itemTotal.toFixed(2)}</td>
+                                    </tr>
+                                ))}
 
                                 {serviceFee === 0 && sparesList.length === 0 && (
                                     <tr>
@@ -471,36 +499,47 @@ export default function A4PrintModal({
 
                     {/* Right: Totals Box */}
                     <div style={{ border: '1px solid #cbd5e1', borderRadius: '4px', overflow: 'hidden', fontSize: '11.5px' }}>
+                        {serviceFee > 0 && (
+                            <div style={{ display: 'flex', justifyContent: 'space-between', padding: '5px 10px', borderBottom: '1px solid #f1f5f9' }}>
+                                <span>Service &amp; Labor:</span>
+                                <span>{formatINR(serviceFee)}</span>
+                            </div>
+                        )}
                         <div style={{ display: 'flex', justifyContent: 'space-between', padding: '5px 10px', borderBottom: '1px solid #f1f5f9' }}>
-                            <span>Service & Labor:</span>
-                            <span>₹{serviceFee.toFixed(2)}</span>
+                            <span>{serviceFee > 0 ? 'Parts & Spares:' : 'Subtotal (Taxable):'}</span>
+                            <span>{formatINR(serviceFee > 0 ? sparesTotal : taxableAmount)}</span>
                         </div>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', padding: '5px 10px', borderBottom: '1px solid #f1f5f9' }}>
-                            <span>Parts & Spares:</span>
-                            <span>₹{sparesTotal.toFixed(2)}</span>
-                        </div>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', padding: '5px 10px', borderBottom: '1px solid #e2e8f0', fontWeight: '600', background: '#f8fafc' }}>
-                            <span>Total Taxable Value:</span>
-                            <span>₹{taxableAmount.toFixed(2)}</span>
-                        </div>
+                        {serviceFee > 0 && (
+                            <div style={{ display: 'flex', justifyContent: 'space-between', padding: '5px 10px', borderBottom: '1px solid #e2e8f0', fontWeight: '600', background: '#f8fafc' }}>
+                                <span>Total Taxable Value:</span>
+                                <span>{formatINR(taxableAmount)}</span>
+                            </div>
+                        )}
 
-                        {gstType === 'CGST_SGST' && gstRate > 0 && (
+                        {gstType === 'CGST_SGST' && totalTax > 0 && (
                             <>
                                 <div style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 10px', borderBottom: '1px solid #f1f5f9', color: '#334155' }}>
-                                    <span>CGST ({(gstRate / 2).toFixed(1)}%):</span>
-                                    <span>₹{cgstAmount.toFixed(2)}</span>
+                                    <span>CGST:</span>
+                                    <span>{formatINR(cgstAmount)}</span>
                                 </div>
                                 <div style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 10px', borderBottom: '1px solid #f1f5f9', color: '#334155' }}>
-                                    <span>SGST ({(gstRate / 2).toFixed(1)}%):</span>
-                                    <span>₹{sgstAmount.toFixed(2)}</span>
+                                    <span>SGST:</span>
+                                    <span>{formatINR(sgstAmount)}</span>
                                 </div>
                             </>
                         )}
 
-                        {gstType === 'IGST' && gstRate > 0 && (
+                        {gstType === 'IGST' && totalTax > 0 && (
                             <div style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 10px', borderBottom: '1px solid #f1f5f9', color: '#334155' }}>
-                                <span>IGST ({gstRate}%):</span>
-                                <span>₹{igstAmount.toFixed(2)}</span>
+                                <span>IGST {invoice.place_of_supply ? `(${invoice.place_of_supply})` : ''}:</span>
+                                <span>{formatINR(igstAmount)}</span>
+                            </div>
+                        )}
+
+                        {roundOff !== 0 && (
+                            <div style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 10px', borderBottom: '1px solid #f1f5f9', color: '#64748b' }}>
+                                <span>Round Off:</span>
+                                <span>{roundOff > 0 ? `+ ${formatINR(roundOff)}` : formatINR(roundOff)}</span>
                             </div>
                         )}
 
@@ -514,7 +553,7 @@ export default function A4PrintModal({
                             fontSize: '13px'
                         }}>
                             <span>GRAND TOTAL:</span>
-                            <span>₹{grandTotal.toFixed(2)}</span>
+                            <span>{formatINR(grandTotal)}</span>
                         </div>
                     </div>
                 </div>

@@ -1,26 +1,84 @@
-import { useState, useEffect } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { createPortal } from 'react-dom'
-import { api } from '../lib/api'
-import { v4 as uuidv4 } from 'uuid'
-import { useAuth } from '../context/AuthContext'
-import { Printer, X } from 'lucide-react'
+import { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
+import { api } from '../lib/api';
+import { v4 as uuidv4 } from 'uuid';
+import { useAuth } from '../context/AuthContext';
+import {
+    Printer, X, Laptop, Monitor, Printer as PrinterIcon, Cctv,
+    CheckCircle2, MessageCircle, Plus, ChevronDown, ChevronUp,
+    User, Wrench, ClipboardCheck, Phone, MapPin, Calendar, IndianRupee
+} from 'lucide-react';
+import TopTabHeader from '../components/TopTabHeader';
+import { formatINR, normalizeIndianPhone, isValidIndianPhone, buildWhatsAppUrl } from '../lib/formatters';
+
+function getDefaultDeliveryDate(daysAhead = 2) {
+    const d = new Date();
+    d.setDate(d.getDate() + daysAhead);
+    return d.toISOString().split('T')[0];
+}
+
+const DEVICE_TYPES = [
+    { id: 'Laptop', label: 'Laptop', Icon: Laptop },
+    { id: 'Desktop PC', label: 'Desktop PC', Icon: Monitor },
+    { id: 'Printer', label: 'Printer', Icon: PrinterIcon },
+    { id: 'CCTV / Other', label: 'CCTV / Other', Icon: Cctv }
+];
+
+const QUICK_ISSUES = [
+    'No Power / Dead',
+    'Broken Screen',
+    'Slow / OS Issue',
+    'Battery / Charging',
+    'Printer Jam / Service',
+    'Hinge / Body Damage'
+];
+
+const ACCESSORY_OPTIONS = [
+    'Charger / Adapter',
+    'Laptop Bag',
+    'Power Cable',
+    'None'
+];
 
 export default function Intake() {
-    const { user } = useAuth()
-    const navigate = useNavigate()
-    const [formData, setFormData] = useState({
-        name: '', phone: '', email: '', address: '', location: '',
-        itemName: '', brand: '', model: '', serialNo: '', issue: '', csrNumber: '', password: '', accessories: '', serviceMode: 'On Center',
-        isWarranty: false, warrantyDetails: ''
-    })
-    const [loading, setLoading] = useState(false)
-    const [error, setError] = useState(null)
-    const [successData, setSuccessData] = useState(null)
-    const [showReceiptModal, setShowReceiptModal] = useState(false)
-    const [recentIntakes, setRecentIntakes] = useState([])
-    const [customers, setCustomers] = useState([])
-    const [matchedCustomers, setMatchedCustomers] = useState([])
+    const { user } = useAuth();
+
+    // Essential 3-Step Form State
+    const [phone, setPhone] = useState('');
+    const [name, setName] = useState('');
+    const [locationCity, setLocationCity] = useState('');
+
+    // Optional / Progressive Disclosure Customer & Service Fields
+    const [showMoreCustomer, setShowMoreCustomer] = useState(false);
+    const [email, setEmail] = useState('');
+    const [address, setAddress] = useState('');
+    const [serviceMode, setServiceMode] = useState('On Center');
+    const [isWarranty, setIsWarranty] = useState(false);
+    const [warrantyDetails, setWarrantyDetails] = useState('');
+    const [customCsr, setCustomCsr] = useState('');
+
+    // Card 2: Device & Problem
+    const [deviceType, setDeviceType] = useState('Laptop');
+    const [brandModel, setBrandModel] = useState('');
+    const [issueText, setIssueText] = useState('');
+    const [showSerialField, setShowSerialField] = useState(false);
+    const [serialNo, setSerialNo] = useState('');
+    const [devicePin, setDevicePin] = useState('');
+
+    // Card 3: Intake Checklist
+    const [accessories, setAccessories] = useState(['Charger / Adapter']);
+    const [estimatedDelivery, setEstimatedDelivery] = useState(() => getDefaultDeliveryDate(2));
+    const [advancePaid, setAdvancePaid] = useState('');
+
+    // Auto-lookup & UI State
+    const [customers, setCustomers] = useState([]);
+    const [matchedCustomers, setMatchedCustomers] = useState([]);
+    const [autoFilledNotice, setAutoFilledNotice] = useState('');
+    const [loading, setLoading] = useState(false);
+    const [error, setError] = useState(null);
+    const [successData, setSuccessData] = useState(null);
+    const [showReceiptModal, setShowReceiptModal] = useState(false);
+
     const [printConfig, setPrintConfig] = useState({
         shopName: 'Hypertech Digital',
         shopAddress: '',
@@ -30,30 +88,26 @@ export default function Intake() {
         showCustomerEmail: false,
         showSerialNo: true,
         showTechnician: true,
-        showServiceMode: true,
-        showDeviceIntaken: true,
         intakeTerms: 'By leaving your device, you agree to our standard terms of service.\nNot responsible for data loss.'
-    })
+    });
 
-    const fetchRecent = async () => {
-        const complaintsList = await api.getComplaints(true); // orderDesc = true
-        setRecentIntakes(complaintsList.slice(0, 5));
+    const loadInitial = async () => {
         try {
             const settings = await api.getSettings();
             if (settings.print_settings) {
-                setPrintConfig(JSON.parse(settings.print_settings));
+                setPrintConfig(prev => ({ ...prev, ...JSON.parse(settings.print_settings) }));
             }
         } catch (e) {}
         try {
             const res = await fetch('/api/customers');
             const custs = await res.json();
-            setCustomers(custs);
+            setCustomers(Array.isArray(custs) ? custs : []);
         } catch (e) {}
-    }
+    };
 
     useEffect(() => {
-        fetchRecent()
-    }, [])
+        loadInitial();
+    }, []);
 
     useEffect(() => {
         if (showReceiptModal) {
@@ -61,332 +115,733 @@ export default function Intake() {
         } else {
             document.body.classList.remove('has-print-portal');
         }
-        return () => {
-            document.body.classList.remove('has-print-portal');
-        };
+        return () => document.body.classList.remove('has-print-portal');
     }, [showReceiptModal]);
 
-    const handleChange = (e) => {
-        let value = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
-        if (e.target.name === 'serialNo' && typeof value === 'string') {
-            value = value.toUpperCase();
-        }
-        setFormData(prev => {
-            const updated = { ...prev, [e.target.name]: value };
-            if (e.target.name === 'phone') {
-                const cleanPhone = value.trim();
-                if (cleanPhone.length >= 4) {
-                    const matches = customers.filter(c => c.phone && c.phone.trim() === cleanPhone);
-                    setMatchedCustomers(matches);
-                } else {
+    // Mobile input + auto-lookup
+    const handlePhoneChange = (rawVal) => {
+        const cleaned = normalizeIndianPhone(rawVal);
+        setPhone(cleaned);
+        setAutoFilledNotice('');
+
+        if (cleaned.length >= 4) {
+            const matches = customers.filter(c => normalizeIndianPhone(c.phone).includes(cleaned));
+            setMatchedCustomers(matches);
+
+            // Exact 10-digit single match auto-fills immediately if name isn't already typed
+            if (cleaned.length === 10) {
+                const exact = customers.filter(c => normalizeIndianPhone(c.phone) === cleaned);
+                if (exact.length === 1) {
+                    const cust = exact[0];
+                    setName(cust.name || '');
+                    setLocationCity(cust.location || '');
+                    setEmail(cust.email || '');
+                    setAddress(cust.address || '');
                     setMatchedCustomers([]);
+                    setAutoFilledNotice(`Existing customer found: ${cust.name}`);
                 }
             }
-            return updated;
-        });
-    }
-
-    const handleAutofill = (cust) => {
-        if (cust) {
-            setFormData(prev => ({
-                ...prev,
-                name: cust.name || '',
-                email: cust.email || '',
-                address: cust.address || '',
-                location: cust.location || ''
-            }));
+        } else {
             setMatchedCustomers([]);
         }
     };
 
+    const handleSelectCustomer = (cust) => {
+        if (!cust) return;
+        setPhone(normalizeIndianPhone(cust.phone) || cust.phone || '');
+        setName(cust.name || '');
+        setLocationCity(cust.location || '');
+        setEmail(cust.email || '');
+        setAddress(cust.address || '');
+        setMatchedCustomers([]);
+        setAutoFilledNotice(`Loaded existing customer: ${cust.name}`);
+    };
+
+    // Quick issue chip append / toggle
+    const handleIssueChipClick = (chip) => {
+        setIssueText(prev => {
+            const trimmed = prev.trim();
+            const parts = trimmed ? trimmed.split(',').map(p => p.trim()).filter(Boolean) : [];
+            if (parts.includes(chip)) {
+                return parts.filter(p => p !== chip).join(', ');
+            }
+            return [...parts, chip].join(', ');
+        });
+    };
+
+    const isChipSelected = (chip) => {
+        return issueText.toLowerCase().includes(chip.toLowerCase());
+    };
+
+    // Accessories toggle
+    const handleAccessoryToggle = (acc) => {
+        if (acc === 'None') {
+            setAccessories(['None']);
+            return;
+        }
+        setAccessories(prev => {
+            const withoutNone = prev.filter(a => a !== 'None');
+            if (withoutNone.includes(acc)) {
+                const next = withoutNone.filter(a => a !== acc);
+                return next.length > 0 ? next : ['None'];
+            }
+            return [...withoutNone, acc];
+        });
+    };
+
+    const resetForm = () => {
+        setPhone('');
+        setName('');
+        setLocationCity('');
+        setEmail('');
+        setAddress('');
+        setServiceMode('On Center');
+        setIsWarranty(false);
+        setWarrantyDetails('');
+        setCustomCsr('');
+        setDeviceType('Laptop');
+        setBrandModel('');
+        setIssueText('');
+        setSerialNo('');
+        setDevicePin('');
+        setAccessories(['Charger / Adapter']);
+        setEstimatedDelivery(getDefaultDeliveryDate(2));
+        setAdvancePaid('');
+        setMatchedCustomers([]);
+        setAutoFilledNotice('');
+        setError(null);
+    };
+
     const handleSubmit = async (e) => {
-        e.preventDefault()
-        setLoading(true)
-        setError(null)
+        e.preventDefault();
+        setError(null);
+
+        const cleanPhone = normalizeIndianPhone(phone);
+        if (!isValidIndianPhone(cleanPhone)) {
+            setError('Please enter a valid 10-digit mobile number.');
+            return;
+        }
+        if (!name.trim()) {
+            setError('Please enter Customer / Company Name.');
+            return;
+        }
+        if (!brandModel.trim()) {
+            setError('Please enter the Device Brand & Model (e.g., Dell Inspiron 15).');
+            return;
+        }
+        if (!issueText.trim()) {
+            setError('Please select or enter what the issue is.');
+            return;
+        }
+
+        setLoading(true);
         try {
+            // Find or create customer
             let customerId;
-            let existingCust;
-            try {
-                const res = await fetch('/api/customers');
-                const customersList = await res.json();
-                existingCust = customersList.find(c => 
-                    c.phone && c.phone.trim() === formData.phone.trim() &&
-                    c.name && c.name.trim().toLowerCase() === formData.name.trim().toLowerCase()
-                );
-            } catch(e) {}
+            const existingCust = customers.find(c =>
+                normalizeIndianPhone(c.phone) === cleanPhone &&
+                c.name && c.name.trim().toLowerCase() === name.trim().toLowerCase()
+            );
 
             if (existingCust) {
                 customerId = existingCust.id;
-                // Update customer to capture latest details, address, and location
                 await api.updateCustomer({
                     id: customerId,
-                    name: formData.name,
-                    phone: formData.phone,
-                    email: formData.email,
-                    address: formData.address,
-                    location: formData.serviceMode === 'On Center' ? (existingCust.location || '') : formData.location
+                    name: name.trim(),
+                    phone: cleanPhone,
+                    email: email.trim(),
+                    address: address.trim(),
+                    location: locationCity.trim() || existingCust.location || ''
                 });
             } else {
                 customerId = uuidv4();
                 await api.createCustomer({
                     id: customerId,
-                    name: formData.name,
-                    phone: formData.phone,
-                    email: formData.email,
-                    address: formData.address,
-                    location: formData.serviceMode === 'On Center' ? '' : formData.location,
+                    name: name.trim(),
+                    phone: cleanPhone,
+                    email: email.trim(),
+                    address: address.trim(),
+                    location: locationCity.trim(),
                     created_at: new Date().toISOString()
                 });
             }
 
             const complaintId = uuidv4();
             const now = new Date().toISOString();
-            const finalCsrNumber = formData.csrNumber.trim() || null;
-            
-            const isIntaken = formData.serviceMode === 'On Center' ? 1 : 0;
-            
+            const isIntaken = serviceMode === 'Onsite' ? 0 : 1;
+            const accessoriesText = accessories.includes('None') ? 'None' : accessories.join(', ');
+            const advNum = parseFloat(advancePaid) || 0;
+
             const created = await api.createComplaint({
                 id: complaintId,
-                csr_number: finalCsrNumber,
-                    customer_id: customerId,
-                    item_name: formData.itemName || 'Onsite Service Request',
-                    brand: formData.brand || null,
-                    model: formData.model || null,
-                    serial_no: formData.serialNo || '—',
-                    password: formData.password || null,
-                    accessories: formData.accessories || null,
-                    issue: formData.issue || 'Onsite service request logged.',
-                status: formData.isWarranty ? 'Warranty' : 'Pending',
-                service_mode: formData.serviceMode,
+                csr_number: customCsr.trim() || null,
+                customer_id: customerId,
+                device_type: deviceType,
+                item_name: `${brandModel.trim()} (${deviceType})`,
+                brand: deviceType,
+                model: brandModel.trim(),
+                serial_no: serialNo.trim() || '—',
+                password: devicePin.trim() || null,
+                accessories: accessoriesText,
+                issue: issueText.trim(),
+                status: isWarranty ? 'Warranty' : 'Pending',
+                service_type: serviceMode === 'Onsite' ? 'On-Site' : 'In-Shop',
+                service_mode: serviceMode,
                 is_device_intaken: isIntaken,
+                estimated_delivery: estimatedDelivery || null,
+                advance_paid: advNum,
                 created_at: now,
                 created_by: user?.username || 'admin',
-                warranty_details: formData.isWarranty ? formData.warrantyDetails : '',
-                warranty_status: formData.isWarranty ? 'Packed' : null
+                warranty_details: isWarranty ? warrantyDetails.trim() : '',
+                warranty_status: isWarranty ? 'Packed' : null
             });
- 
-            setSuccessData({
+
+            const receiptObj = {
                 id: complaintId,
-                date: new Date(now).toLocaleString('en-GB').replace(/\//g, '-'),
-                csrNumber: created.csr_number,
-                customerName: formData.name,
-                customerPhone: formData.phone,
-                customerEmail: formData.email,
-                itemName: formData.itemName || 'Onsite Service Request',
-                serialNo: formData.serialNo || '—',
-                serviceMode: formData.serviceMode,
-                isDeviceIntaken: isIntaken === 1
-            })
-            setShowReceiptModal(true)
-            setFormData({ name: '', phone: '', email: '', address: '', location: '', itemName: '', brand: '', model: '', serialNo: '', issue: '', csrNumber: '', password: '', accessories: '', serviceMode: 'On Center', isWarranty: false, warrantyDetails: '' })
-            setMatchedCustomers([])
-            fetchRecent()
+                date: new Date(now).toLocaleString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }).replace(/\//g, '-'),
+                csrNumber: created.csr_number || 'PENDING',
+                customerName: name.trim(),
+                customerPhone: cleanPhone,
+                customerCity: locationCity.trim(),
+                customerEmail: email.trim(),
+                deviceType,
+                brandModel: brandModel.trim(),
+                itemName: `${brandModel.trim()} (${deviceType})`,
+                serialNo: serialNo.trim() || '—',
+                accessories: accessoriesText,
+                issue: issueText.trim(),
+                serviceMode,
+                isDeviceIntaken: isIntaken === 1,
+                estimatedDelivery: estimatedDelivery ? new Date(estimatedDelivery).toLocaleDateString('en-GB').replace(/\//g, '-') : '—',
+                advancePaid: advNum
+            };
+
+            setSuccessData(receiptObj);
+            setShowReceiptModal(true);
+            resetForm();
+            loadInitial();
         } catch (err) {
-            console.error(err)
-            setError("Failed to submit intake: " + err.message)
+            console.error(err);
+            setError('Failed to save request: ' + err.message);
         } finally {
-            setLoading(false)
+            setLoading(false);
         }
-    }
+    };
+
+    const handleWhatsAppShare = (data) => {
+        if (!data) return;
+        const shop = printConfig.shopName || 'Hypertech Digital';
+        const lines = [
+            `*${shop} - Service Receipt*`,
+            `CSR #: *#${data.csrNumber}*`,
+            `Customer: ${data.customerName}`,
+            `Device: ${data.brandModel} (${data.deviceType})`,
+            `Issue: ${data.issue}`,
+            `Accessories: ${data.accessories}`,
+            data.estimatedDelivery !== '—' ? `Est. Ready Date: ${data.estimatedDelivery}` : null,
+            data.advancePaid > 0 ? `Advance Paid: ${formatINR(data.advancePaid)}` : null,
+            `Thank you for trusting us!`
+        ].filter(Boolean).join('\n');
+
+        window.open(buildWhatsAppUrl(data.customerPhone, lines), '_blank', 'noopener,noreferrer');
+    };
+
+    const phoneValid = phone.length === 10 && isValidIndianPhone(phone);
 
     return (
-        <div className="container">
-            {/* Top Switcher Navigation */}
-            <div className="non-print" style={{ display: 'flex', gap: '0.75rem', marginBottom: '1.5rem', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.5rem' }}>
-                <button
-                    onClick={() => navigate('/intake')}
-                    style={{
-                        background: 'transparent',
-                        border: 'none',
-                        padding: '0.65rem 1.25rem',
-                        borderBottom: '3px solid var(--accent)',
-                        color: 'var(--accent)',
-                        fontWeight: 'bold',
-                        fontSize: '0.95rem',
-                        cursor: 'pointer',
-                        borderRadius: 0,
-                        margin: 0
-                    }}
-                >
-                    📋 New Service Request
-                </button>
-                <button
-                    onClick={() => navigate('/proforma')}
-                    style={{
-                        background: 'transparent',
-                        border: 'none',
-                        padding: '0.65rem 1.25rem',
-                        borderBottom: '3px solid transparent',
-                        color: 'var(--text-secondary)',
-                        fontWeight: '600',
-                        fontSize: '0.95rem',
-                        cursor: 'pointer',
-                        borderRadius: 0,
-                        margin: 0
-                    }}
-                >
-                    💼 New Proforma Invoice (GST)
-                </button>
-            </div>
+        <div className="counter-page">
+            <TopTabHeader
+                activeTab="intake"
+                title="New Service Request"
+                subtitle="Log a customer device in under 30 seconds and print the CSR receipt."
+            />
 
-            <h1 className="non-print">New Service Request</h1>
-            {error && <div style={{ color: 'var(--danger)', marginBottom: '1rem' }} className="non-print">{error}</div>}
+            {error && (
+                <div className="non-print" style={{
+                    background: '#fef2f2',
+                    border: '1px solid #fecaca',
+                    color: '#b91c1c',
+                    padding: '0.85rem 1rem',
+                    borderRadius: '10px',
+                    marginBottom: '1.25rem',
+                    fontWeight: 600,
+                    fontSize: '0.92rem'
+                }}>
+                    {error}
+                </div>
+            )}
 
             {!successData ? (
                 <form onSubmit={handleSubmit} className="non-print">
-                    <div className="grid-2">
-                        <div className="card">
-                            <h2>Customer Details</h2>
-                            <label>Phone Number *</label>
-                            <input type="tel" name="phone" required value={formData.phone} onChange={handleChange} placeholder="e.g. 555-0100" />
-                            
-                            {matchedCustomers.length > 0 && (
-                                <div style={{ background: '#f6f3eb', padding: '0.75rem', borderRadius: '4px', marginBottom: '1.25rem', border: '1px solid #35a7e6' }}>
-                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.25rem' }}>
-                                        <span style={{ fontSize: '0.85rem', color: 'var(--text-primary)', fontWeight: 'bold' }}>Previous customer records found:</span>
-                                        <button type="button" onClick={() => setMatchedCustomers([])} style={{ background: '#bf616a', color: 'white', padding: '2px 6px', fontSize: '0.7rem', border: 'none', borderRadius: '4px', cursor: 'pointer' }}>Dismiss</button>
-                                    </div>
-                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '150px', overflowY: 'auto' }}>
-                                        {matchedCustomers.map((cust, idx) => (
-                                            <div key={cust.id || idx} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: 'var(--panel-bg)', padding: '0.5rem', borderRadius: '4px', fontSize: '0.8rem' }}>
-                                                <div style={{ color: 'var(--text-primary)', flex: 1, paddingRight: '10px' }}>
-                                                    <strong>{cust.name}</strong>
-                                                    {cust.email && <span style={{ color: '#35a7e6', marginLeft: '6px' }}>({cust.email})</span>}
-                                                    {cust.address && <div style={{ color: 'var(--text-primary)', fontSize: '0.75rem', marginTop: '2px' }}>{cust.address}</div>}
+                    {/* ── CARD 1: CUSTOMER DETAILS ── */}
+                    <div className="counter-card">
+                        <div className="counter-card-header">
+                            <h2 className="counter-card-title">
+                                <span className="counter-step-badge">1</span>
+                                <User size={18} color="#0EA5E9" />
+                                Customer Details
+                            </h2>
+                            {autoFilledNotice && (
+                                <span style={{
+                                    background: '#ecfdf5',
+                                    color: '#047857',
+                                    border: '1px solid #a7f3d0',
+                                    padding: '3px 10px',
+                                    borderRadius: '999px',
+                                    fontSize: '0.78rem',
+                                    fontWeight: 700
+                                }}>
+                                    ✓ {autoFilledNotice}
+                                </span>
+                            )}
+                        </div>
+
+                        <div className="counter-grid-3">
+                            {/* Mobile Number */}
+                            <div className="counter-field">
+                                <label className="counter-label">
+                                    <span>Customer Phone *</span>
+                                    {phone.length > 0 && (
+                                        <span style={{
+                                            fontSize: '0.75rem',
+                                            color: phoneValid ? '#059669' : '#d97706',
+                                            fontWeight: 600
+                                        }}>
+                                            {phoneValid ? '✓ 10 digits' : `${phone.length}/10 digits`}
+                                        </span>
+                                    )}
+                                </label>
+                                <div style={{ position: 'relative' }}>
+                                    <Phone size={16} color="#94a3b8" style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }} />
+                                    <input
+                                        type="tel"
+                                        inputMode="numeric"
+                                        required
+                                        value={phone}
+                                        onChange={e => handlePhoneChange(e.target.value)}
+                                        placeholder="10-digit mobile number"
+                                        className="counter-input"
+                                        style={{ paddingLeft: '2.35rem', fontWeight: 600 }}
+                                    />
+                                </div>
+
+                                {matchedCustomers.length > 0 && (
+                                    <div className="counter-dropdown">
+                                        <div style={{ padding: '6px 12px', fontSize: '0.75rem', fontWeight: 700, color: '#0284c7', background: '#f0f9ff', borderBottom: '1px solid #e0f2fe', display: 'flex', justifyContent: 'space-between' }}>
+                                            <span>Existing Customers (Tap to Fill)</span>
+                                            <span style={{ cursor: 'pointer', color: '#64748b' }} onClick={() => setMatchedCustomers([])}>Close</span>
+                                        </div>
+                                        {matchedCustomers.map((c, idx) => (
+                                            <div key={c.id || idx} className="counter-dropdown-item" onClick={() => handleSelectCustomer(c)}>
+                                                <div>
+                                                    <div style={{ fontWeight: 700, color: '#0f172a' }}>{c.name}</div>
+                                                    <div style={{ fontSize: '0.78rem', color: '#64748b' }}>
+                                                        {c.phone} {c.location ? `• ${c.location}` : ''}
+                                                    </div>
                                                 </div>
-                                                <button type="button" onClick={() => handleAutofill(cust)} style={{ background: '#35a7e6', color: 'black', padding: '3px 8px', fontSize: '0.75rem', border: 'none', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold', whiteSpace: 'nowrap' }}>Autofill</button>
+                                                <span style={{ color: '#0EA5E9', fontWeight: 700, fontSize: '0.78rem' }}>Fill</span>
                                             </div>
                                         ))}
                                     </div>
+                                )}
+                            </div>
+
+                            {/* Customer Name */}
+                            <div className="counter-field">
+                                <label className="counter-label">Customer / Company Name *</label>
+                                <input
+                                    type="text"
+                                    required
+                                    value={name}
+                                    onChange={e => setName(e.target.value)}
+                                    placeholder="e.g. Rahul Kumar / Apex Corp"
+                                    className="counter-input"
+                                />
+                            </div>
+
+                            {/* Location / City */}
+                            <div className="counter-field">
+                                <label className="counter-label">Location / City (Optional)</label>
+                                <div style={{ position: 'relative' }}>
+                                    <MapPin size={16} color="#94a3b8" style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }} />
+                                    <input
+                                        type="text"
+                                        value={locationCity}
+                                        onChange={e => setLocationCity(e.target.value)}
+                                        placeholder="e.g. Kollam"
+                                        className="counter-input"
+                                        style={{ paddingLeft: '2.35rem' }}
+                                    />
                                 </div>
-                            )}
-
-                            <label>Full Name *</label>
-                            <input type="text" name="name" required value={formData.name} onChange={handleChange} placeholder="Kal-El" />
-                            <label>Email</label>
-                            <input type="email" name="email" value={formData.email} onChange={handleChange} placeholder="(Optional)" />
-                            
-                            <label>Address {formData.serviceMode === 'Onsite' ? '*' : '(Optional)'}</label>
-                            <input type="text" name="address" required={formData.serviceMode === 'Onsite'} value={formData.address} onChange={handleChange} placeholder={formData.serviceMode === 'Onsite' ? "Enter full address (Required for Onsite)" : "Street, City (Optional)"} />
-                            
-                            {formData.serviceMode === 'Onsite' && (
-                                <>
-                                    <label>Location (Map Link / Landmark)</label>
-                                    <input type="text" name="location" value={formData.location} onChange={handleChange} placeholder="e.g. Near metro station or landmarks" />
-                                </>
-                            )}
-
-                            <hr style={{ margin: '1rem 0', borderColor: 'var(--border-color)' }} />
-
-                            <label>Custom CSR Number</label>
-                            <input type="text" name="csrNumber" value={formData.csrNumber} onChange={handleChange} placeholder="Leave blank to auto-generate number" />
-
-                             <hr style={{ margin: '1rem 0', borderColor: 'var(--border-color)' }} />
-
-                             <div style={{ marginBottom: '1rem' }}>
-                                 <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', fontWeight: 'bold' }}>
-                                     <input 
-                                         type="checkbox" 
-                                         name="isWarranty" 
-                                         checked={formData.isWarranty} 
-                                         onChange={handleChange} 
-                                         style={{ width: 'auto', margin: 0 }}
-                                     />
-                                     Device Under Warranty
-                                 </label>
-                             </div>
-
-                             {formData.isWarranty && (
-                                 <div style={{ marginBottom: '1rem' }}>
-                                     <label style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Warranty Details</label>
-                                     <input 
-                                         type="text" 
-                                         name="warrantyDetails" 
-                                         value={formData.warrantyDetails} 
-                                         onChange={handleChange} 
-                                         placeholder="e.g. Purchase date, brand warranty details..." 
-                                     />
-                                 </div>
-                             )}
-
-                             <hr style={{ margin: '1rem 0', borderColor: 'var(--border-color)' }} />
-
-                             <label style={{ display: 'block', color: 'var(--accent)', marginBottom: '0.5rem' }}>Mode of Service</label>
-                            <div style={{ display: 'flex', gap: '1rem', marginBottom: '1rem' }}>
-                                <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer' }}>
-                                    <input type="radio" name="serviceMode" value="On Center" checked={formData.serviceMode === 'On Center'} onChange={handleChange} />
-                                    On Center
-                                </label>
-                                <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer' }}>
-                                    <input type="radio" name="serviceMode" value="Onsite" checked={formData.serviceMode === 'Onsite'} onChange={handleChange} />
-                                    Onsite
-                                </label>
                             </div>
                         </div>
 
-                        <div className="card">
-                            <h2>Device Details</h2>
-                            <label>Item Name {formData.serviceMode === 'On Center' ? '*' : '(Optional)'}</label>
-                            <input type="text" name="itemName" required={formData.serviceMode === 'On Center'} value={formData.itemName} onChange={handleChange} placeholder="e.g. MacBook Pro 2021" />
-                            
-                            <label>Brand</label>
-                            <input type="text" name="brand" value={formData.brand} onChange={handleChange} placeholder="e.g. Apple, Samsung" />
+                        {/* Progressive Disclosure: Optional Customer / Service Options */}
+                        <div style={{ marginTop: '0.5rem' }}>
+                            <button
+                                type="button"
+                                className="counter-toggle-link"
+                                onClick={() => setShowMoreCustomer(!showMoreCustomer)}
+                            >
+                                {showMoreCustomer ? <ChevronUp size={15} /> : <Plus size={15} />}
+                                {showMoreCustomer ? 'Hide extra customer & service options' : 'Add Email, Address, Onsite Service or Warranty'}
+                            </button>
 
-                            <label>Model</label>
-                            <input type="text" name="model" value={formData.model} onChange={handleChange} placeholder="e.g. A2338" />
-
-                            <label>Serial Number (Optional)</label>
-                            <input type="text" name="serialNo" value={formData.serialNo} onChange={handleChange} placeholder="e.g. C02..." style={{ textTransform: 'uppercase' }} />
-
-                            <label>Device Password / PIN</label>
-                            <input type="text" name="password" value={formData.password} onChange={handleChange} placeholder="If applicable" />
-
-                            <label>Accessories</label>
-                            <input type="text" name="accessories" value={formData.accessories} onChange={handleChange} placeholder="e.g. Charger, case" />
-
-                            <label>Issue Description {formData.serviceMode === 'On Center' ? '*' : '(Optional)'}</label>
-                            <textarea name="issue" required={formData.serviceMode === 'On Center'} value={formData.issue} onChange={handleChange} rows="3" placeholder="Describe the problem..."></textarea>
+                            {showMoreCustomer && (
+                                <div style={{ marginTop: '0.85rem', paddingTop: '0.85rem', borderTop: '1px dashed #e2ddd0' }}>
+                                    <div className="counter-grid-3" style={{ marginBottom: '0.85rem' }}>
+                                        <div className="counter-field">
+                                            <label className="counter-label">Email</label>
+                                            <input
+                                                type="email"
+                                                value={email}
+                                                onChange={e => setEmail(e.target.value)}
+                                                placeholder="customer@email.com"
+                                                className="counter-input"
+                                            />
+                                        </div>
+                                        <div className="counter-field">
+                                            <label className="counter-label">Service Type</label>
+                                            <div className="counter-segmented" style={{ width: '100%' }}>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setServiceMode('On Center')}
+                                                    className={`counter-segmented-btn ${serviceMode === 'On Center' ? 'active' : ''}`}
+                                                    style={{ flex: 1 }}
+                                                >
+                                                    In-Shop Center
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setServiceMode('Onsite')}
+                                                    className={`counter-segmented-btn ${serviceMode === 'Onsite' ? 'active' : ''}`}
+                                                    style={{ flex: 1 }}
+                                                >
+                                                    Onsite Visit
+                                                </button>
+                                            </div>
+                                        </div>
+                                        <div className="counter-field">
+                                            <label className="counter-label">Custom CSR # (Optional)</label>
+                                            <input
+                                                type="text"
+                                                value={customCsr}
+                                                onChange={e => setCustomCsr(e.target.value)}
+                                                placeholder="Auto-generated if blank"
+                                                className="counter-input"
+                                            />
+                                        </div>
+                                    </div>
+                                    <div className="counter-grid-2">
+                                        <div className="counter-field">
+                                            <label className="counter-label">Address {serviceMode === 'Onsite' ? '*' : ''}</label>
+                                            <input
+                                                type="text"
+                                                required={serviceMode === 'Onsite'}
+                                                value={address}
+                                                onChange={e => setAddress(e.target.value)}
+                                                placeholder="Full street address / landmark"
+                                                className="counter-input"
+                                            />
+                                        </div>
+                                        <div className="counter-field" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
+                                            <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontWeight: 600, fontSize: '0.88rem', color: '#334155', marginBottom: isWarranty ? '0.4rem' : 0 }}>
+                                                <input
+                                                    type="checkbox"
+                                                    checked={isWarranty}
+                                                    onChange={e => setIsWarranty(e.target.checked)}
+                                                    style={{ width: 'auto', margin: 0 }}
+                                                />
+                                                Device Under Warranty Claim
+                                            </label>
+                                            {isWarranty && (
+                                                <input
+                                                    type="text"
+                                                    value={warrantyDetails}
+                                                    onChange={e => setWarrantyDetails(e.target.value)}
+                                                    placeholder="Brand warranty / invoice reference..."
+                                                    className="counter-input"
+                                                />
+                                            )}
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
                         </div>
                     </div>
-                    <button type="submit" disabled={loading} style={{ width: '100%', fontSize: '1.1rem', padding: '1rem' }}>
-                        {loading ? 'Submitting...' : 'Submit Request'}
-                    </button>
+
+                    {/* ── CARD 2: DEVICE & PROBLEM ── */}
+                    <div className="counter-card">
+                        <div className="counter-card-header">
+                            <h2 className="counter-card-title">
+                                <span className="counter-step-badge">2</span>
+                                <Wrench size={18} color="#0EA5E9" />
+                                Device &amp; Problem
+                            </h2>
+                        </div>
+
+                        {/* Device Type Pills */}
+                        <div className="counter-field">
+                            <label className="counter-label">Device Type *</label>
+                            <div className="counter-device-pills">
+                                {DEVICE_TYPES.map(({ id, label, Icon }) => (
+                                    <button
+                                        key={id}
+                                        type="button"
+                                        onClick={() => setDeviceType(id)}
+                                        className={`counter-device-pill ${deviceType === id ? 'active' : ''}`}
+                                    >
+                                        <Icon size={22} />
+                                        <span>{label}</span>
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+
+                        {/* Brand & Model */}
+                        <div className="counter-field" style={{ marginTop: '1rem' }}>
+                            <label className="counter-label">
+                                <span>Brand &amp; Model *</span>
+                                <button
+                                    type="button"
+                                    className="counter-toggle-link"
+                                    onClick={() => setShowSerialField(!showSerialField)}
+                                >
+                                    {showSerialField ? <ChevronUp size={14} /> : <Plus size={14} />}
+                                    {showSerialField ? 'Hide Serial No / PIN' : 'Add Serial No / Device PIN'}
+                                </button>
+                            </label>
+                            <input
+                                type="text"
+                                required
+                                value={brandModel}
+                                onChange={e => setBrandModel(e.target.value)}
+                                placeholder="e.g. Dell Inspiron 15 / Canon LBP 2900 / HP Pavilion"
+                                className="counter-input"
+                                style={{ fontWeight: 600 }}
+                            />
+                        </div>
+
+                        {/* Progressive Disclosure: Serial Number & Password */}
+                        {showSerialField && (
+                            <div className="counter-grid-2" style={{ marginTop: '0.75rem', marginBottom: '0.75rem' }}>
+                                <div className="counter-field">
+                                    <label className="counter-label">Serial Number (Optional)</label>
+                                    <input
+                                        type="text"
+                                        value={serialNo}
+                                        onChange={e => setSerialNo(e.target.value.toUpperCase())}
+                                        placeholder="e.g. 5CD1234XYZ"
+                                        className="counter-input"
+                                        style={{ fontFamily: 'monospace' }}
+                                    />
+                                </div>
+                                <div className="counter-field">
+                                    <label className="counter-label">Device Password / PIN (Optional)</label>
+                                    <input
+                                        type="text"
+                                        value={devicePin}
+                                        onChange={e => setDevicePin(e.target.value)}
+                                        placeholder="Screen lock PIN if needed for testing"
+                                        className="counter-input"
+                                    />
+                                </div>
+                            </div>
+                        )}
+
+                        {/* Quick Issue Chips */}
+                        <div className="counter-field" style={{ marginTop: '1rem' }}>
+                            <label className="counter-label">Quick Issue Chips (Tap to add)</label>
+                            <div className="counter-chip-group">
+                                {QUICK_ISSUES.map(chip => (
+                                    <button
+                                        key={chip}
+                                        type="button"
+                                        onClick={() => handleIssueChipClick(chip)}
+                                        className={`counter-chip ${isChipSelected(chip) ? 'active' : ''}`}
+                                    >
+                                        <span>{isChipSelected(chip) ? '✓' : '+'}</span>
+                                        <span>{chip}</span>
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+
+                        {/* What's the issue? */}
+                        <div className="counter-field" style={{ marginTop: '1rem' }}>
+                            <label className="counter-label">What&apos;s the issue? (Problem &amp; Notes) *</label>
+                            <textarea
+                                rows={3}
+                                required
+                                value={issueText}
+                                onChange={e => setIssueText(e.target.value)}
+                                placeholder="Describe the problem or tap the quick issue chips above..."
+                                className="counter-input"
+                                style={{ resize: 'vertical' }}
+                            />
+                        </div>
+                    </div>
+
+                    {/* ── CARD 3: INTAKE CHECKLIST & SUBMIT ── */}
+                    <div className="counter-card">
+                        <div className="counter-card-header">
+                            <h2 className="counter-card-title">
+                                <span className="counter-step-badge">3</span>
+                                <ClipboardCheck size={18} color="#0EA5E9" />
+                                Intake Checklist &amp; Submit
+                            </h2>
+                        </div>
+
+                        {/* Accessories Toggle Pills */}
+                        <div className="counter-field">
+                            <label className="counter-label">Accessories Received with Device</label>
+                            <div className="counter-chip-group">
+                                {ACCESSORY_OPTIONS.map(acc => {
+                                    const active = accessories.includes(acc);
+                                    return (
+                                        <button
+                                            key={acc}
+                                            type="button"
+                                            onClick={() => handleAccessoryToggle(acc)}
+                                            className={`counter-chip ${active ? 'active' : ''}`}
+                                            style={{ padding: '0.6rem 1.05rem', fontSize: '0.88rem' }}
+                                        >
+                                            <span>{active ? '✓' : '+'}</span>
+                                            <span>{acc}</span>
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                        </div>
+
+                        {/* Delivery Date & Advance Paid */}
+                        <div className="counter-grid-2" style={{ marginTop: '1.1rem' }}>
+                            <div className="counter-field">
+                                <label className="counter-label">
+                                    <span>Estimated Delivery Date</span>
+                                    <span style={{ fontSize: '0.75rem', color: '#64748b', fontWeight: 500 }}>Default: +2 days</span>
+                                </label>
+                                <div style={{ position: 'relative' }}>
+                                    <Calendar size={16} color="#94a3b8" style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }} />
+                                    <input
+                                        type="date"
+                                        value={estimatedDelivery}
+                                        onChange={e => setEstimatedDelivery(e.target.value)}
+                                        className="counter-input"
+                                        style={{ paddingLeft: '2.35rem' }}
+                                    />
+                                </div>
+                            </div>
+
+                            <div className="counter-field">
+                                <label className="counter-label">Advance Paid (₹, Optional)</label>
+                                <div style={{ position: 'relative' }}>
+                                    <IndianRupee size={16} color="#94a3b8" style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }} />
+                                    <input
+                                        type="number"
+                                        min="0"
+                                        step="1"
+                                        value={advancePaid}
+                                        onChange={e => setAdvancePaid(e.target.value)}
+                                        placeholder="0"
+                                        className="counter-input"
+                                        style={{ paddingLeft: '2.35rem', fontWeight: 600 }}
+                                    />
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* Primary Action Button */}
+                        <div style={{ marginTop: '1.5rem' }}>
+                            <button
+                                type="submit"
+                                disabled={loading}
+                                className="btn-sky"
+                                style={{ width: '100%', padding: '1rem 1.5rem', fontSize: '1.05rem' }}
+                            >
+                                <Printer size={20} />
+                                {loading ? 'Saving Service Request...' : 'Save & Print Service Receipt (CSR)'}
+                            </button>
+                        </div>
+                    </div>
                 </form>
             ) : (
-                <div className="card non-print">
-                    <h2 style={{ color: 'var(--success)' }}>Service Request Logged Successfully!</h2>
-                    <p>Request registered for <b>{successData.itemName}</b> (CSR #: <b>{successData.csrNumber}</b>).</p>
-                    <div style={{ display: 'flex', gap: '1rem', marginTop: '1.5rem' }}>
-                        <button type="button" onClick={() => setShowReceiptModal(true)} style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                            <Printer size={16} /> Print Service Slip (A4)
+                /* ── SUCCESS BANNER ── */
+                <div className="counter-card non-print" style={{ borderColor: '#0EA5E9', background: '#ffffff' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '0.75rem' }}>
+                        <div style={{ background: '#e0f2fe', color: '#0284c7', padding: '10px', borderRadius: '999px' }}>
+                            <CheckCircle2 size={28} />
+                        </div>
+                        <div>
+                            <h2 style={{ margin: 0, color: '#0f172a', fontSize: '1.3rem' }}>
+                                Service Request Saved — CSR #{successData.csrNumber}
+                            </h2>
+                            <p style={{ margin: '2px 0 0 0', color: '#64748b', fontSize: '0.92rem' }}>
+                                Logged for <b>{successData.customerName}</b> ({successData.customerPhone}) &bull; {successData.brandModel}
+                            </p>
+                        </div>
+                    </div>
+
+                    <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', marginTop: '1.25rem' }}>
+                        <button type="button" className="btn-sky" onClick={() => setShowReceiptModal(true)}>
+                            <Printer size={18} /> Print Service Receipt (CSR)
                         </button>
-                        <button type="button" className="outline" onClick={() => { setSuccessData(null); setShowReceiptModal(false); }}>
-                            Next Request
+                        <button type="button" className="btn-whatsapp" onClick={() => handleWhatsAppShare(successData)}>
+                            <MessageCircle size={18} /> Share on WhatsApp
+                        </button>
+                        <button
+                            type="button"
+                            className="btn-soft"
+                            onClick={() => { setSuccessData(null); setShowReceiptModal(false); }}
+                        >
+                            + Create Another Request
                         </button>
                     </div>
                 </div>
             )}
 
-            {/* Print receipt portal modal */}
+            {/* ── PRINTABLE RECEIPT PORTAL MODAL ── */}
             {successData && showReceiptModal && createPortal(
                 <div className="a4-modal-overlay">
                     <div className="a4-modal-toolbar non-print">
-                        <span style={{ color: '#94a3b8', fontSize: '0.9rem', fontWeight: 'bold' }}>SERVICE REQUEST SLIP (A4)</span>
-                        <div style={{ display: 'flex', gap: '8px' }}>
+                        <span style={{ color: '#e2e8f0', fontSize: '0.9rem', fontWeight: 'bold' }}>
+                            SERVICE RECEIPT (CSR #{successData.csrNumber})
+                        </span>
+                        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                             <button
                                 type="button"
-                                onClick={() => window.print()}
+                                onClick={() => handleWhatsAppShare(successData)}
                                 style={{
-                                    background: '#10b981',
+                                    background: '#16a34a',
                                     color: '#fff',
                                     border: 'none',
-                                    padding: '7px 18px',
-                                    borderRadius: '4px',
+                                    padding: '7px 14px',
+                                    borderRadius: '6px',
                                     cursor: 'pointer',
                                     fontWeight: 'bold',
                                     display: 'flex',
                                     alignItems: 'center',
-                                    gap: '6px'
+                                    gap: '6px',
+                                    margin: 0
+                                }}
+                            >
+                                <MessageCircle size={16} /> Share on WhatsApp
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => window.print()}
+                                style={{
+                                    background: '#0EA5E9',
+                                    color: '#fff',
+                                    border: 'none',
+                                    padding: '7px 16px',
+                                    borderRadius: '6px',
+                                    cursor: 'pointer',
+                                    fontWeight: 'bold',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: '6px',
+                                    margin: 0
                                 }}
                             >
                                 <Printer size={16} /> Print (A4)
@@ -399,12 +854,13 @@ export default function Intake() {
                                     color: '#fff',
                                     border: 'none',
                                     padding: '7px 14px',
-                                    borderRadius: '4px',
+                                    borderRadius: '6px',
                                     cursor: 'pointer',
                                     fontWeight: 'bold',
                                     display: 'flex',
                                     alignItems: 'center',
-                                    gap: '4px'
+                                    gap: '4px',
+                                    margin: 0
                                 }}
                             >
                                 <X size={16} /> Close
@@ -413,56 +869,67 @@ export default function Intake() {
                     </div>
 
                     <div className="a4-print-sheet" style={{ maxWidth: '210mm' }}>
-                        {/* Header */}
-                        <div style={{ borderBottom: '2px solid #111', paddingBottom: '10px', marginBottom: '14px', textAlign: 'center' }}>
-                            <h1 style={{ margin: 0, fontSize: '20px', fontWeight: '800', color: '#111827', textTransform: 'uppercase' }}>
+                        {/* Shop Header */}
+                        <div style={{ borderBottom: '2px solid #0f172a', paddingBottom: '10px', marginBottom: '14px', textAlign: 'center' }}>
+                            <h1 style={{ margin: 0, fontSize: '20px', fontWeight: '800', color: '#0f172a', textTransform: 'uppercase' }}>
                                 {printConfig.shopName || 'Hypertech Digital'}
                             </h1>
                             {printConfig.shopAddress && (
-                                <div style={{ fontSize: '11px', color: '#374151', marginTop: '3px', whiteSpace: 'pre-line' }}>
+                                <div style={{ fontSize: '11px', color: '#334155', marginTop: '3px', whiteSpace: 'pre-line' }}>
                                     {printConfig.shopAddress}
                                 </div>
                             )}
-                            <div style={{ fontSize: '11px', color: '#374151', marginTop: '3px' }}>
+                            <div style={{ fontSize: '11px', color: '#334155', marginTop: '3px' }}>
                                 {printConfig.shopPhone && <span><b>Phone:</b> {printConfig.shopPhone} &nbsp;|&nbsp; </span>}
                                 {printConfig.shopEmail && <span><b>Email:</b> {printConfig.shopEmail}</span>}
                             </div>
-                            <div style={{ marginTop: '10px', display: 'inline-block', background: '#f1f5f9', border: '1px solid #cbd5e1', padding: '4px 12px', borderRadius: '4px', fontWeight: 'bold', fontSize: '13px', letterSpacing: '1px' }}>
-                                SERVICE REQUEST SLIP (RECEIPT)
+                            <div style={{ marginTop: '10px', display: 'inline-block', background: '#f1f5f9', border: '1px solid #cbd5e1', padding: '4px 14px', borderRadius: '4px', fontWeight: 'bold', fontSize: '13px', letterSpacing: '0.8px' }}>
+                                CUSTOMER SERVICE RECEIPT (CSR)
                             </div>
                         </div>
 
                         {/* Metadata Box */}
-                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '4px', padding: '10px', marginBottom: '14px', fontSize: '12px' }}>
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '4px', padding: '10px', marginBottom: '12px', fontSize: '12px' }}>
                             <div>
-                                <div><b>CSR Tracking #:</b> #{successData.csrNumber}</div>
-                                <div><b>Intake Date & Time:</b> {successData.date}</div>
+                                <div><b>CSR Number:</b> #{successData.csrNumber}</div>
+                                <div><b>Received Date:</b> {successData.date}</div>
+                                <div><b>Est. Delivery Date:</b> {successData.estimatedDelivery}</div>
                             </div>
                             <div>
-                                <div><b>Service Mode:</b> {successData.serviceMode}</div>
-                                <div><b>Device Intaken:</b> {successData.isDeviceIntaken ? 'Yes (In-Shop Center)' : 'No (Client Retained)'}</div>
+                                <div><b>Service Type:</b> {successData.serviceMode}</div>
+                                <div><b>Device Intaken:</b> {successData.isDeviceIntaken ? 'Yes (In-Shop)' : 'No (Onsite)'}</div>
+                                <div><b>Advance Paid:</b> {successData.advancePaid > 0 ? formatINR(successData.advancePaid) : '₹0.00'}</div>
                             </div>
                         </div>
 
-                        {/* Customer & Device Dual Box */}
-                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '14px' }}>
+                        {/* Customer & Device Box */}
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '12px' }}>
                             <div style={{ border: '1px solid #cbd5e1', borderRadius: '4px', padding: '10px', fontSize: '12px' }}>
                                 <div style={{ fontWeight: 'bold', borderBottom: '1px solid #e2e8f0', paddingBottom: '4px', marginBottom: '6px' }}>CUSTOMER DETAILS</div>
                                 <div><b>Name:</b> {successData.customerName}</div>
                                 {printConfig.showCustomerPhone && <div><b>Phone:</b> {successData.customerPhone}</div>}
+                                {successData.customerCity && <div><b>City:</b> {successData.customerCity}</div>}
                                 {printConfig.showCustomerEmail && successData.customerEmail && <div><b>Email:</b> {successData.customerEmail}</div>}
                             </div>
 
                             <div style={{ border: '1px solid #cbd5e1', borderRadius: '4px', padding: '10px', fontSize: '12px' }}>
                                 <div style={{ fontWeight: 'bold', borderBottom: '1px solid #e2e8f0', paddingBottom: '4px', marginBottom: '6px' }}>DEVICE DETAILS</div>
-                                <div><b>Item / Device:</b> {successData.itemName}</div>
-                                {printConfig.showSerialNo && <div><b>Serial Number:</b> {successData.serialNo}</div>}
+                                <div><b>Type:</b> {successData.deviceType}</div>
+                                <div><b>Brand &amp; Model:</b> {successData.brandModel}</div>
+                                {printConfig.showSerialNo && <div><b>Serial No:</b> {successData.serialNo}</div>}
+                                <div><b>Accessories:</b> {successData.accessories}</div>
                             </div>
+                        </div>
+
+                        {/* Issue Summary */}
+                        <div style={{ border: '1px solid #cbd5e1', borderRadius: '4px', padding: '10px', marginBottom: '14px', fontSize: '12px' }}>
+                            <div style={{ fontWeight: 'bold', marginBottom: '3px' }}>REPORTED ISSUE / NOTES:</div>
+                            <div style={{ color: '#334155' }}>{successData.issue}</div>
                         </div>
 
                         {/* Terms */}
                         <div style={{ borderTop: '1px dashed #94a3b8', paddingTop: '10px', marginBottom: '24px', fontSize: '10.5px', color: '#475569', whiteSpace: 'pre-line', lineHeight: '1.4' }}>
-                            <div style={{ fontWeight: 'bold', color: '#1e293b', marginBottom: '4px' }}>TERMS & CONDITIONS:</div>
+                            <div style={{ fontWeight: 'bold', color: '#1e293b', marginBottom: '4px' }}>TERMS &amp; CONDITIONS:</div>
                             {printConfig.intakeTerms || 'By leaving your device, you agree to our standard terms of service.\nNot responsible for data loss.'}
                         </div>
 
@@ -472,7 +939,6 @@ export default function Intake() {
                                 <div style={{ borderBottom: '1px solid #334155', height: '35px', marginBottom: '4px' }}></div>
                                 <div style={{ fontSize: '11px', fontWeight: '600' }}>Customer Signature</div>
                             </div>
-
                             <div style={{ textAlign: 'center', width: '220px' }}>
                                 <div style={{ fontSize: '11px', fontWeight: 'bold', marginBottom: '4px' }}>For {printConfig.shopName || 'Hypertech Digital'}</div>
                                 <div style={{ borderBottom: '1px solid #334155', height: '25px', marginBottom: '4px' }}></div>
@@ -484,5 +950,5 @@ export default function Intake() {
                 document.getElementById('print-root') || document.body
             )}
         </div>
-    )
+    );
 }

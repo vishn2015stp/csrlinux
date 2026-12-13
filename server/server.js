@@ -358,7 +358,8 @@ app.get('/api/customers/:id', async (req, res) => {
 app.post('/api/complaints', async (req, res) => {
     const id = req.body.id || uuidv4();
     const {
-        customer_id, item_name, serial_no, brand, model, password, accessories, issue, status, csr_number, flag_ok, flag_r, flag_w, flag_p, created_at, service_type, service_mode, is_device_intaken, warranty_details, warranty_status, created_by
+        customer_id, item_name, serial_no, brand, model, password, accessories, issue, status, csr_number, flag_ok, flag_r, flag_w, flag_p, created_at, service_type, service_mode, is_device_intaken, warranty_details, warranty_status, created_by,
+        device_type, estimated_delivery, advance_paid
     } = req.body;
     const ts = created_at || new Date().toISOString();
     const finalServiceType = service_type || 'In-Shop';
@@ -400,12 +401,13 @@ app.post('/api/complaints', async (req, res) => {
         try {
             await db.query(`
                 INSERT INTO complaints 
-                (id, customer_id, item_name, serial_no, brand, model, password, accessories, issue, status, csr_number, flag_ok, flag_r, flag_w, flag_p, created_at, service_type, service_mode, is_device_intaken, warranty_details, warranty_status, created_by)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)
+                (id, customer_id, item_name, serial_no, brand, model, password, accessories, issue, status, csr_number, flag_ok, flag_r, flag_w, flag_p, created_at, service_type, service_mode, is_device_intaken, warranty_details, warranty_status, created_by, device_type, estimated_delivery, advance_paid)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25)
             `, [
                 id, customer_id, item_name, serial_no, brand || null, model || null, password || null, accessories || null, issue, status || 'Pending', finalCsrNumber, 
                 !!flag_ok, !!flag_r, !!flag_w, !!flag_p, ts, finalServiceType, finalServiceMode, finalIsDeviceIntaken,
-                warranty_details || null, warranty_status || null, created_by || 'admin'
+                warranty_details || null, warranty_status || null, created_by || 'admin',
+                device_type || null, estimated_delivery || null, parseFloat(advance_paid) || 0
             ]);
             inserted = true;
         } catch (err) {
@@ -617,7 +619,8 @@ app.post('/api/invoices', async (req, res) => {
         complaint_id, receipt_number, proforma_number,
         service_fees, part_costs, taxable_amount,
         gst_rate, gst_type, cgst_amount, sgst_amount, igst_amount, grand_total, total,
-        spares, warranty, customer_gstin, invoice_type, created_at
+        spares, warranty, customer_gstin, invoice_type, created_at,
+        gst_inclusive, round_off, place_of_supply, notes
     } = req.body;
     const ts = created_at || new Date().toISOString();
     const finalTotal = grand_total ?? total ?? ((parseFloat(service_fees) || 0) + (parseFloat(part_costs) || 0));
@@ -652,8 +655,12 @@ app.post('/api/invoices', async (req, res) => {
                     igst_amount = $13,
                     grand_total = $14,
                     customer_gstin = $15,
-                    invoice_type = $16
-                WHERE complaint_id = $17`,
+                    invoice_type = $16,
+                    gst_inclusive = $17,
+                    round_off = $18,
+                    place_of_supply = $19,
+                    notes = $20
+                WHERE complaint_id = $21`,
                 [
                     receipt_number || existing.receipt_number,
                     service_fees ?? 0,
@@ -671,6 +678,10 @@ app.post('/api/invoices', async (req, res) => {
                     finalTotal,
                     customer_gstin || null,
                     invoice_type || 'Service Report',
+                    !!gst_inclusive,
+                    parseFloat(round_off) || 0,
+                    place_of_supply || null,
+                    notes || null,
                     complaint_id
                 ]
             );
@@ -694,11 +705,13 @@ app.post('/api/invoices', async (req, res) => {
         await db.query(
             `INSERT INTO invoices (
                 id, complaint_id, receipt_number, service_fees, part_costs, total, spares, warranty, created_at,
-                proforma_number, taxable_amount, gst_rate, gst_type, cgst_amount, sgst_amount, igst_amount, grand_total, customer_gstin, invoice_type
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)`,
+                proforma_number, taxable_amount, gst_rate, gst_type, cgst_amount, sgst_amount, igst_amount, grand_total, customer_gstin, invoice_type,
+                gst_inclusive, round_off, place_of_supply, notes
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)`,
             [
                 id, complaint_id, invoiceNum, service_fees ?? 0, part_costs ?? 0, finalTotal, spares || '', warranty || '', ts,
-                profNum, taxable_amount ?? 0, gst_rate ?? 18, gst_type || 'CGST_SGST', cgst_amount ?? 0, sgst_amount ?? 0, igst_amount ?? 0, finalTotal, customer_gstin || null, invoice_type || 'Service Report'
+                profNum, taxable_amount ?? 0, gst_rate ?? 18, gst_type || 'CGST_SGST', cgst_amount ?? 0, sgst_amount ?? 0, igst_amount ?? 0, finalTotal, customer_gstin || null, invoice_type || 'Service Report',
+                !!gst_inclusive, parseFloat(round_off) || 0, place_of_supply || null, notes || null
             ]
         );
 

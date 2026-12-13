@@ -334,8 +334,20 @@ function ensureInitialized() {
                     await pool.query("ALTER TABLE complaints ADD COLUMN IF NOT EXISTS model TEXT;");
                     await pool.query("ALTER TABLE complaints ADD COLUMN IF NOT EXISTS password TEXT;");
                     await pool.query("ALTER TABLE complaints ADD COLUMN IF NOT EXISTS accessories TEXT;");
+                    await pool.query("ALTER TABLE complaints ADD COLUMN IF NOT EXISTS device_type TEXT;");
+                    await pool.query("ALTER TABLE complaints ADD COLUMN IF NOT EXISTS estimated_delivery TEXT;");
+                    await pool.query("ALTER TABLE complaints ADD COLUMN IF NOT EXISTS advance_paid REAL DEFAULT 0;");
                 } catch (err) {
                     console.error("Error adding device detail columns:", err.message);
+                }
+
+                try {
+                    await pool.query("ALTER TABLE invoices ADD COLUMN IF NOT EXISTS gst_inclusive BOOLEAN DEFAULT FALSE;");
+                    await pool.query("ALTER TABLE invoices ADD COLUMN IF NOT EXISTS round_off REAL DEFAULT 0;");
+                    await pool.query("ALTER TABLE invoices ADD COLUMN IF NOT EXISTS place_of_supply TEXT;");
+                    await pool.query("ALTER TABLE invoices ADD COLUMN IF NOT EXISTS notes TEXT;");
+                } catch (err) {
+                    console.error("Error adding extended invoice columns:", err.message);
                 }
 
                 // Initialize default admin
