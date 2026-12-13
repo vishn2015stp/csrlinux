@@ -138,6 +138,67 @@ export const api = {
         return res.json();
     },
 
+    // ---- PROFORMA INVOICES (STANDALONE GST QUOTATIONS) ----
+    async getProformaInvoices(linked_csr_id = null) {
+        const url = linked_csr_id
+            ? `${API_URL}/proforma-invoices?linked_csr_id=${linked_csr_id}`
+            : `${API_URL}/proforma-invoices`;
+        const res = await fetch(url);
+        if (!res.ok) return [];
+        return res.json();
+    },
+    async getProformaInvoice(id) {
+        const res = await fetch(`${API_URL}/proforma-invoices/${id}`);
+        if (!res.ok) return null;
+        return res.json();
+    },
+    async createProformaInvoice(payload) {
+        const res = await fetch(`${API_URL}/proforma-invoices`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+        if (!res.ok) {
+            const err = await res.json().catch(() => ({}));
+            throw new Error(err.error || 'Failed to create Proforma Invoice');
+        }
+        return res.json();
+    },
+    async updateProformaInvoice(id, payload) {
+        const res = await fetch(`${API_URL}/proforma-invoices/${id}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+        if (!res.ok) {
+            const err = await res.json().catch(() => ({}));
+            throw new Error(err.error || 'Failed to update Proforma Invoice');
+        }
+        return res.json();
+    },
+    async deleteProformaInvoice(id) {
+        const res = await fetch(`${API_URL}/proforma-invoices/${id}`, {
+            method: 'DELETE'
+        });
+        if (!res.ok) {
+            const err = await res.json().catch(() => ({}));
+            throw new Error(err.error || 'Failed to delete Proforma Invoice');
+        }
+        return res.json();
+    },
+    async convertProformaToCsr(id, createdBy = 'admin') {
+        const res = await fetch(`${API_URL}/proforma-invoices/${id}/convert-to-csr`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ created_by: createdBy })
+        });
+        if (!res.ok) {
+            const err = await res.json().catch(() => ({}));
+            throw new Error(err.error || 'Failed to convert Proforma Invoice to CSR');
+        }
+        return res.json();
+    },
+
     // ---- INVENTORY ----
     async getInventory() {
         const res = await fetch(`${API_URL}/inventory`);

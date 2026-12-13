@@ -1,7 +1,6 @@
 import { NavLink, useNavigate } from 'react-router-dom'
-import { LayoutDashboard, History, PlusCircle, FileText, Sliders, LogOut, X } from 'lucide-react'
+import { LayoutDashboard, Wrench, PlusCircle, FileText, FilePlus, Sliders, LogOut, X } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
-
 
 export default function Sidebar({ isOpen, closeSidebar }) {
     const { logout } = useAuth();
@@ -12,7 +11,6 @@ export default function Sidebar({ isOpen, closeSidebar }) {
         navigate('/login');
     }
 
-    // Close sidebar when user clicks a nav link (overlay mode on all screens)
     const handleNavClick = () => {
         closeSidebar();
     };
@@ -28,27 +26,42 @@ export default function Sidebar({ isOpen, closeSidebar }) {
                     <X size={24} />
                 </button>
             </div>
-            <nav className="nav-links" style={{ flexGrow: 1 }}>
+            <nav className="nav-links" style={{ flexGrow: 1, overflowY: 'auto' }}>
                 <NavLink to="/" end onClick={handleNavClick} className={({ isActive }) => isActive ? "nav-item active" : "nav-item"}>
                     <LayoutDashboard size={20} />
                     Dashboard
                 </NavLink>
-                <NavLink to="/requests" onClick={handleNavClick} className={({ isActive }) => isActive ? "nav-item active" : "nav-item"}>
-                    <History size={20} />
-                    All Requests
+
+                <div style={{ padding: '0.75rem 1.5rem 0.25rem', fontSize: '0.7rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: '#94a3b8' }}>
+                    Service Requests (CSR)
+                </div>
+                <NavLink to="/service-requests" end onClick={handleNavClick} className={({ isActive }) => isActive ? "nav-item active" : "nav-item"}>
+                    <Wrench size={20} />
+                    Service Request Directory
                 </NavLink>
-                <NavLink to="/intake" onClick={handleNavClick} className={({ isActive }) => isActive ? "nav-item active" : "nav-item"}>
+                <NavLink to="/service-requests/new" onClick={handleNavClick} className={({ isActive }) => isActive ? "nav-item active" : "nav-item"}>
                     <PlusCircle size={20} />
                     New Service Request
                 </NavLink>
-                <NavLink to="/proforma" onClick={handleNavClick} className={({ isActive }) => isActive ? "nav-item active" : "nav-item"}>
+
+                <div style={{ padding: '0.75rem 1.5rem 0.25rem', fontSize: '0.7rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: '#94a3b8' }}>
+                    Proforma Invoices (GST)
+                </div>
+                <NavLink to="/proforma-invoices" end onClick={handleNavClick} className={({ isActive }) => isActive ? "nav-item active" : "nav-item"}>
                     <FileText size={20} />
-                    Proforma Invoice
+                    Proforma Directory
                 </NavLink>
-                <NavLink to="/settings" onClick={handleNavClick} className={({ isActive }) => isActive ? "nav-item active" : "nav-item"}>
-                    <Sliders size={20} />
-                    Settings
+                <NavLink to="/proforma-invoices/new" onClick={handleNavClick} className={({ isActive }) => isActive ? "nav-item active" : "nav-item"}>
+                    <FilePlus size={20} />
+                    New Proforma Invoice
                 </NavLink>
+
+                <div style={{ borderTop: '1px solid var(--border-color)', marginTop: '0.5rem', paddingTop: '0.5rem' }}>
+                    <NavLink to="/settings" onClick={handleNavClick} className={({ isActive }) => isActive ? "nav-item active" : "nav-item"}>
+                        <Sliders size={20} />
+                        Settings
+                    </NavLink>
+                </div>
             </nav>
             <div style={{ padding: '0.5rem 1rem', borderTop: '1px solid var(--border-color)' }}>
                 <button onClick={handleLogout} className="nav-item" style={{ background: 'transparent', border: 'none', color: '#c53030', width: '100%', cursor: 'pointer', textAlign: 'left', fontWeight: 'bold' }}>

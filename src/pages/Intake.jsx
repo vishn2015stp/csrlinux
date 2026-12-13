@@ -1,14 +1,14 @@
 import { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
+import { useNavigate } from 'react-router-dom';
 import { api } from '../lib/api';
 import { v4 as uuidv4 } from 'uuid';
 import { useAuth } from '../context/AuthContext';
 import {
     Printer, X, Laptop, Monitor, Printer as PrinterIcon, Cctv,
     CheckCircle2, MessageCircle, Plus, ChevronDown, ChevronUp,
-    User, Wrench, ClipboardCheck, Phone, MapPin, Calendar, IndianRupee
+    User, Wrench, ClipboardCheck, Phone, MapPin, Calendar, IndianRupee, ArrowLeft
 } from 'lucide-react';
-import TopTabHeader from '../components/TopTabHeader';
 import { formatINR, normalizeIndianPhone, isValidIndianPhone, buildWhatsAppUrl } from '../lib/formatters';
 
 function getDefaultDeliveryDate(daysAhead = 2) {
@@ -42,6 +42,7 @@ const ACCESSORY_OPTIONS = [
 
 export default function Intake() {
     const { user } = useAuth();
+    const navigate = useNavigate();
 
     // Essential 3-Step Form State
     const [phone, setPhone] = useState('');
@@ -350,11 +351,24 @@ export default function Intake() {
 
     return (
         <div className="counter-page">
-            <TopTabHeader
-                activeTab="intake"
-                title="New Service Request"
-                subtitle="Log a customer device in under 30 seconds and print the CSR receipt."
-            />
+            <div className="counter-page-header non-print" style={{ marginBottom: '1.35rem' }}>
+                <div>
+                    <h1 style={{ margin: 0, fontSize: '1.6rem', fontWeight: 700, color: '#0f172a', letterSpacing: '-0.02em' }}>
+                        New Service Request
+                    </h1>
+                    <p style={{ margin: '3px 0 0 0', color: '#64748b', fontSize: '0.9rem' }}>
+                        Log a customer device intake and print the CSR receipt.
+                    </p>
+                </div>
+                <button
+                    type="button"
+                    onClick={() => navigate('/service-requests')}
+                    className="counter-back-btn"
+                >
+                    <ArrowLeft size={16} />
+                    <span>Back to Service Requests</span>
+                </button>
+            </div>
 
             {error && (
                 <div className="non-print" style={{

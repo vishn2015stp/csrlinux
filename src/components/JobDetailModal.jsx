@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { api } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { X, Save, Printer, ArrowLeftRight, FileText, PackagePlus, Receipt } from 'lucide-react';
@@ -6,6 +7,8 @@ import A4PrintModal from './A4PrintModal';
 
 export default function JobDetailModal({ jobId, onClose, onRefresh }) {
     const { user } = useAuth();
+    const navigate = useNavigate();
+    const [linkedProformas, setLinkedProformas] = useState([]);
     const [job, setJob] = useState(null);
     const [customer, setCustomer] = useState(null);
     const [newLog, setNewLog] = useState('');
@@ -112,6 +115,14 @@ export default function JobDetailModal({ jobId, onClose, onRefresh }) {
                 setInventoryList(inv || []);
             } catch (err) {
                 console.error('Error fetching inventory:', err);
+            }
+
+            // Fetch linked standalone Proforma Invoices for this CSR
+            try {
+                const pis = await api.getProformaInvoices(jobId);
+                setLinkedProformas(Array.isArray(pis) ? pis : []);
+            } catch (err) {
+                console.error('Error fetching linked proformas:', err);
             }
 
             try {
@@ -1221,10 +1232,13 @@ export default function JobDetailModal({ jobId, onClose, onRefresh }) {
                             </button>
                             <button 
                                 type="button"
-                                onClick={() => { setPrintDocType('proforma'); setShowPrintModal(true); }} 
+                                onClick={() => {
+                                    onClose();
+                                    navigate(`/proforma-invoices/new?csrId=${job.id}`);
+                                }} 
                                 style={{ 
                                     background: 'var(--accent)', 
-                                    color: '#000', 
+                                    color: '#fff', 
                                     padding: '0.85rem', 
                                     display: 'flex', 
                                     justifyContent: 'center', 
@@ -1237,9 +1251,42 @@ export default function JobDetailModal({ jobId, onClose, onRefresh }) {
                                     fontSize: '0.9rem'
                                 }}
                             >
-                                <FileText size={18} /> Create Proforma Invoice (GST)
+                                <FileText size={18} /> Create Proforma Invoice
                             </button>
                         </div>
+
+                        {linkedProformas.length > 0 && (
+                            <div style={{ marginTop: '0.85rem', padding: '0.65rem 0.85rem', background: '#f0f9ff', border: '1px solid #bae6fd', borderRadius: '6px', fontSize: '0.82rem' }}>
+                                <div style={{ fontWeight: 'bold', color: '#0369a1', marginBottom: '4px' }}>
+                                    Linked Proforma Quotations ({linkedProformas.length}):
+                                </div>
+                                <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                                    {linkedProformas.map(pi => (
+                                        <button
+                                            key={pi.id}
+                                            type="button"
+                                            onClick={() => {
+                                                onClose();
+                                                navigate(`/proforma-invoices/new?editId=${pi.id}`);
+                                            }}
+                                            style={{
+                                                background: '#ffffff',
+                                                color: '#0284c7',
+                                                border: '1px solid #7dd3fc',
+                                                padding: '3px 8px',
+                                                borderRadius: '4px',
+                                                fontSize: '0.78rem',
+                                                fontWeight: 'bold',
+                                                cursor: 'pointer',
+                                                margin: 0
+                                            }}
+                                        >
+                                            {pi.pi_number} (₹{parseFloat(pi.grand_total || 0).toFixed(2)})
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
                     </div>
 
                 </div>

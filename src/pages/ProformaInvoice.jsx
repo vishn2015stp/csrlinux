@@ -1,12 +1,13 @@
 import { useState, useEffect, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { api } from '../lib/api';
 import { v4 as uuidv4 } from 'uuid';
 import { useAuth } from '../context/AuthContext';
 import {
     Search, Plus, Trash2, Printer, MessageCircle, Save,
-    CheckCircle2, AlertCircle, User, FileText, ChevronUp, X
+    CheckCircle2, AlertCircle, User, FileText, ChevronUp, X,
+    ArrowLeft, ArrowRightCircle
 } from 'lucide-react';
-import TopTabHeader from '../components/TopTabHeader';
 import A4PrintModal from '../components/A4PrintModal';
 import {
     formatINR, normalizeIndianPhone, isValidIndianPhone,
@@ -44,6 +45,11 @@ function createEmptyRow(gstRate = 18) {
 
 export default function ProformaInvoice() {
     const { user } = useAuth();
+    const navigate = useNavigate();
+
+    // Editing or linked existing Proforma ID
+    const [editingPiId, setEditingPiId] = useState(null);
+    const [editingPiNumber, setEditingPiNumber] = useState('');
 
     // Step 1: Quick Auto-fill Search & Quote Type
     const [quickSearch, setQuickSearch] = useState('');
@@ -54,6 +60,7 @@ export default function ProformaInvoice() {
     // Step 2: Customer & Subject
     const [phone, setPhone] = useState('');
     const [customerName, setCustomerName] = useState('');
+    const [selectedCustomerId, setSelectedCustomerId] = useState(null);
     const [showGstinAddress, setShowGstinAddress] = useState(false);
     const [customerGstin, setCustomerGstin] = useState('');
     const [billingAddress, setBillingAddress] = useState('');
@@ -93,29 +100,37 @@ export default function ProformaInvoice() {
 
     // Save / Print / Feedback state
     const [saving, setSaving] = useState(false);
+    const [converting, setConverting] = useState(false);
     const [error, setError] = useState(null);
-    const [draftToast, setDraftToast] = useState('');
+    const [statusBanner, setStatusBanner] = useState('');
     const [savedPackage, setSavedPackage] = useState(null);
     const [showPrintModal, setShowPrintModal] = useState(false);
 
     const loadInitialData = async () => {
+        let defRate = 18;
+        let defState = 'Kerala';
         try {
             const settings = await api.getSettings();
             if (settings.print_settings) {
                 const parsed = JSON.parse(settings.print_settings);
                 setPrintConfig(prev => ({ ...prev, ...parsed }));
-                if (parsed.stateName) setPlaceOfSupply(parsed.stateName);
+                if (parsed.stateName) {
+                    defState = parsed.stateName;
+                    setPlaceOfSupply(parsed.stateName);
+                }
                 if (parsed.defaultGstRate !== undefined) {
-                    const defRate = parseFloat(parsed.defaultGstRate) || 18;
+                    defRate = parseFloat(parsed.defaultGstRate) || 18;
                     setItems(prev => prev.map((r, i) => i === 0 && !r.name ? { ...r, gst_rate: defRate } : r));
                 }
             }
         } catch (e) {}
 
+        let custList = [];
         try {
             const res = await fetch('/api/customers');
             const custs = await res.json();
-            setCustomers(Array.isArray(custs) ? custs : []);
+            custList = Array.isArray(custs) ? custs : [];
+            setCustomers(custList);
         } catch (e) {}
 
         try {
@@ -123,28 +138,150 @@ export default function ProformaInvoice() {
             setInventory(Array.isArray(inv) ? inv : []);
         } catch (e) {}
 
+        let jobsList = [];
         try {
             const jobs = await api.getComplaints(true);
-            setAllJobs(Array.isArray(jobs) ? jobs : []);
-
-            const params = new URLSearchParams(window.location.search);
-            const jobId = params.get('jobId');
-            if (jobId && Array.isArray(jobs)) {
-                const found = jobs.find(j => j.id === jobId);
-                if (found) handleSelectJob(found);
-            }
+            jobsList = Array.isArray(jobs) ? jobs : [];
+            setAllJobs(jobsList);
         } catch (e) {}
+
+        const params = new URLSearchParams(window.location.search);
+        const editId = params.get('editId');
+        const csrId = params.get('csrId') || params.get('jobId');
+
+        if (editId) {
+            try {
+                const pi = await api.getProformaInvoice(editId);
+                if (pi) {
+                    setEditingPiId(pi.id);
+                    setEditingPiNumber(pi.pi_number || '');
+                    setQuoteType(pi.quote_type || 'service');
+                    setPhone(normalizeIndianPhone(pi.customer_phone || ''));
+                    setCustomerName(pi.customer_name || '');
+                    setSelectedCustomerId(pi.customer_id || null);
+                    setQuoteTitle(pi.subject_title || '');
+                    setWarrantyNotes(pi.warranty_notes || '');
+                    setNotesEditedManually(true);
+                    setPricesIncludeGst(Boolean(pi.gst_inclusive));
+                    setPlaceOfSupply(pi.place_of_supply || defState);
+
+                    if (pi.customer_gstin || pi.billing_address) {
+                        setCustomerGstin(pi.customer_gstin || '');
+                        setBillingAddress(pi.billing_address || '');
+                        setShowGstinAddress(true);
+                    }
+
+                    if (pi.linked_csr_id) {
+                        const matchedCsr = jobsList.find(j => j.id === pi.linked_csr_id);
+                        setLinkedJob(matchedCsr || {
+                            id: pi.linked_csr_id,
+                            csr_number: pi.csr_number_resolved || pi.linked_csr_number,
+                            item_name: pi.linked_csr_item || pi.subject_title
+                        });
+                    }
+
+                    try {
+                        const parsedItems = typeof pi.items === 'string' ? JSON.parse(pi.items) : (pi.items || []);
+                        if (Array.isArray(parsedItems) && parsedItems.length > 0) {
+                            setItems(parsedItems.map(l => ({
+                                rowId: uuidv4(),
+                                name: l.name || '',
+                                hsn: l.hsn || '8473',
+                                qty: parseFloat(l.qty) || 1,
+                                rate: String(l.unit_price !== undefined ? l.unit_price : (l.cost ?? '')),
+                                gst_rate: l.gst_rate !== undefined ? parseFloat(l.gst_rate) : defRate,
+                                inventoryId: l.id || null
+                            })));
+                        }
+                    } catch {}
+                }
+            } catch (e) {
+                console.error('Failed to load Proforma for edit:', e);
+            }
+        } else if (csrId) {
+            const targetJob = jobsList.find(j => j.id === csrId);
+            if (targetJob) {
+                applyCsrPrefill(targetJob, custList, defRate, defState);
+            }
+        }
     };
 
     useEffect(() => {
         loadInitialData();
     }, []);
 
-    // Switch default quote notes automatically unless manually edited
+    const applyCsrPrefill = async (job, custPool = customers, defRate = 18, defState = 'Kerala') => {
+        if (!job) return;
+        setLinkedJob(job);
+        setQuoteType('service');
+        setQuickSearch('');
+        setShowQuickResults(false);
+
+        const cleanTitle = job.item_name
+            ? (job.item_name.toLowerCase().includes('repair') ? job.item_name : `${job.item_name} Repair`)
+            : 'Device Service & Repair';
+        setQuoteTitle(cleanTitle);
+
+        let cust = custPool.find(c => c.id === job.customer_id);
+        if (!cust && job.customer_id) {
+            try { cust = await api.getCustomer(job.customer_id); } catch (e) {}
+        }
+
+        setSelectedCustomerId(cust?.id || job.customer_id || null);
+        setPhone(normalizeIndianPhone(cust?.phone || job.customerPhone || ''));
+        setCustomerName(cust?.name || job.customerName || '');
+        if (cust?.address) {
+            setBillingAddress(cust.address);
+            setShowGstinAddress(true);
+        }
+
+        // Check if this CSR already has a service invoice with billing items to prefill
+        try {
+            const invs = await api.getInvoices(job.id);
+            if (invs && invs.length > 0) {
+                const inv = invs[0];
+                if (inv.customer_gstin) {
+                    setCustomerGstin(inv.customer_gstin);
+                    setShowGstinAddress(true);
+                    setPlaceOfSupply(detectStateFromGstin(inv.customer_gstin, defState));
+                }
+                const loadedRows = [];
+                if (parseFloat(inv.service_fees) > 0) {
+                    loadedRows.push({
+                        rowId: uuidv4(),
+                        name: 'Service & Repair Labor Charge',
+                        hsn: '998713',
+                        qty: 1,
+                        rate: String(inv.service_fees),
+                        gst_rate: parseFloat(inv.gst_rate ?? defRate)
+                    });
+                }
+                if (inv.spares) {
+                    try {
+                        const parsed = typeof inv.spares === 'string' ? JSON.parse(inv.spares) : inv.spares;
+                        if (Array.isArray(parsed)) {
+                            parsed.forEach(s => {
+                                loadedRows.push({
+                                    rowId: uuidv4(),
+                                    name: s.name || '',
+                                    hsn: s.hsn || s.hsn_code || '8473',
+                                    qty: parseFloat(s.qty) || 1,
+                                    rate: String(s.unit_price !== undefined ? s.unit_price : (s.cost ?? '')),
+                                    gst_rate: s.gst_rate !== undefined ? parseFloat(s.gst_rate) : parseFloat(inv.gst_rate ?? defRate),
+                                    inventoryId: s.id || null
+                                });
+                            });
+                        }
+                    } catch {}
+                }
+                if (loadedRows.length > 0) setItems(loadedRows);
+            }
+        } catch {}
+    };
+
     const handleQuoteTypeChange = (type) => {
         setQuoteType(type);
         if (type === 'sales') {
-            setLinkedJob(null);
             if (!quoteTitle.trim() || quoteTitle.endsWith('Repair')) {
                 setQuoteTitle('Custom Desktop PC Build');
             }
@@ -155,7 +292,6 @@ export default function ProformaInvoice() {
         }
     };
 
-    // Quick search matching (CSR jobs + existing customers)
     const quickSearchMatches = useMemo(() => {
         const q = quickSearch.trim().toLowerCase();
         const activeJobs = allJobs.filter(j => {
@@ -177,83 +313,9 @@ export default function ProformaInvoice() {
         return { jobs: activeJobs, customers: custMatches };
     }, [allJobs, customers, quickSearch]);
 
-    const handleSelectJob = async (job) => {
-        if (!job) return;
-        setLinkedJob(job);
-        setQuoteType('service');
-        setQuickSearch('');
-        setShowQuickResults(false);
-
-        const cleanTitle = job.item_name
-            ? (job.item_name.toLowerCase().includes('repair') ? job.item_name : `${job.item_name} Repair`)
-            : 'Device Service & Repair';
-        setQuoteTitle(cleanTitle);
-
-        let cust = customers.find(c => c.id === job.customer_id);
-        if (!cust && job.customer_id) {
-            try { cust = await api.getCustomer(job.customer_id); } catch (e) {}
-        }
-
-        setPhone(normalizeIndianPhone(cust?.phone || job.customerPhone || ''));
-        setCustomerName(cust?.name || job.customerName || '');
-        if (cust?.address) {
-            setBillingAddress(cust.address);
-            setShowGstinAddress(true);
-        }
-
-        // Load existing invoice lines if any
-        try {
-            const invs = await api.getInvoices(job.id);
-            if (invs && invs.length > 0) {
-                const inv = invs[0];
-                if (inv.customer_gstin) {
-                    setCustomerGstin(inv.customer_gstin);
-                    setShowGstinAddress(true);
-                    setPlaceOfSupply(detectStateFromGstin(inv.customer_gstin, printConfig.stateName || 'Kerala'));
-                }
-                if (inv.place_of_supply) setPlaceOfSupply(inv.place_of_supply);
-                if (inv.gst_inclusive !== undefined) setPricesIncludeGst(Boolean(inv.gst_inclusive));
-                if (inv.notes) {
-                    setWarrantyNotes(inv.notes);
-                    setNotesEditedManually(true);
-                }
-
-                const loadedRows = [];
-                if (parseFloat(inv.service_fees) > 0) {
-                    loadedRows.push({
-                        rowId: uuidv4(),
-                        name: 'Service & Repair Labor Charge',
-                        hsn: '998713',
-                        qty: 1,
-                        rate: String(inv.service_fees),
-                        gst_rate: parseFloat(inv.gst_rate) ?? 18
-                    });
-                }
-                if (inv.spares) {
-                    try {
-                        const parsed = typeof inv.spares === 'string' ? JSON.parse(inv.spares) : inv.spares;
-                        if (Array.isArray(parsed)) {
-                            parsed.forEach(s => {
-                                loadedRows.push({
-                                    rowId: uuidv4(),
-                                    name: s.name || '',
-                                    hsn: s.hsn || s.hsn_code || '8473',
-                                    qty: parseFloat(s.qty) || 1,
-                                    rate: String(s.unit_price !== undefined ? s.unit_price : (s.cost ?? '')),
-                                    gst_rate: s.gst_rate !== undefined ? parseFloat(s.gst_rate) : (parseFloat(inv.gst_rate) ?? 18),
-                                    inventoryId: s.id || null
-                                });
-                            });
-                        }
-                    } catch (e) {}
-                }
-                if (loadedRows.length > 0) setItems(loadedRows);
-            }
-        } catch (e) {}
-    };
-
     const handleSelectCustomerOnly = (cust) => {
         if (!cust) return;
+        setSelectedCustomerId(cust.id || null);
         setPhone(normalizeIndianPhone(cust.phone) || cust.phone || '');
         setCustomerName(cust.name || '');
         if (cust.address) {
@@ -268,12 +330,14 @@ export default function ProformaInvoice() {
     const handlePhoneChange = (rawVal) => {
         const cleaned = normalizeIndianPhone(rawVal);
         setPhone(cleaned);
+        setSelectedCustomerId(null);
         if (cleaned.length >= 4) {
             const matches = customers.filter(c => normalizeIndianPhone(c.phone).includes(cleaned));
             setMatchedCustomers(matches);
             if (cleaned.length === 10) {
                 const exact = customers.filter(c => normalizeIndianPhone(c.phone) === cleaned);
                 if (exact.length === 1) {
+                    setSelectedCustomerId(exact[0].id || null);
                     setCustomerName(exact[0].name || '');
                     if (exact[0].address) setBillingAddress(exact[0].address);
                     setMatchedCustomers([]);
@@ -292,7 +356,6 @@ export default function ProformaInvoice() {
         }
     };
 
-    // Catalog + common presets merged for smart row autocomplete
     const suggestionPool = useMemo(() => {
         const invItems = inventory.map(item => ({
             id: item.id,
@@ -313,7 +376,6 @@ export default function ProformaInvoice() {
         return suggestionPool.filter(s => s.name.toLowerCase().includes(q)).slice(0, 8);
     };
 
-    // Line-item handlers
     const updateRow = (rowId, patch) => {
         setItems(prev => prev.map(r => r.rowId === rowId ? { ...r, ...patch } : r));
     };
@@ -336,7 +398,6 @@ export default function ProformaInvoice() {
 
     const addQuickLine = (presetName, defaultHsn, defaultRate, defaultGst = 18) => {
         setItems(prev => {
-            // If only 1 empty blank row exists, replace it so user doesn't have an awkward blank top row
             if (prev.length === 1 && !prev[0].name.trim() && !prev[0].rate) {
                 return [{
                     rowId: prev[0].rowId,
@@ -426,10 +487,10 @@ export default function ProformaInvoice() {
         };
     }, [computedLines, isInterState]);
 
-    // Save Quotation helper (used by Preview & Print, Share WhatsApp, and Save Draft)
-    const persistQuotation = async (mode = 'print') => {
+    // Persist strictly into `proforma_invoices` (NEVER creates a Service Request / CSR row!)
+    const persistProforma = async (mode = 'print') => {
         setError(null);
-        setDraftToast('');
+        setStatusBanner('');
 
         const cleanPhone = normalizeIndianPhone(phone);
         if (!isValidIndianPhone(cleanPhone)) {
@@ -449,39 +510,13 @@ export default function ProformaInvoice() {
 
         setSaving(true);
         try {
-            const now = new Date().toISOString();
-            const year = new Date().getFullYear();
-            const isSales = quoteType === 'sales';
-
-            let customerId;
-            let complaintId;
-            let jobRecord;
-            let csrCode;
-
-            if (linkedJob && !isSales) {
-                complaintId = linkedJob.id;
-                customerId = linkedJob.customer_id;
-                csrCode = linkedJob.csr_number ? linkedJob.csr_number.replace('#', '') : Math.floor(1000 + Math.random() * 9000);
-
-                if (customerId) {
-                    await api.updateCustomer({
-                        id: customerId,
-                        name: customerName.trim(),
-                        phone: cleanPhone,
-                        address: billingAddress.trim()
-                    }).catch(() => {});
-                }
-                jobRecord = {
-                    ...linkedJob,
-                    item_name: quoteTitle.trim() || linkedJob.item_name,
-                    issue: warrantyNotes.trim() || linkedJob.issue
-                };
-            } else {
+            // Find or create customer record cleanly so customer lookup stays up-to-date
+            let customerId = selectedCustomerId;
+            if (!customerId) {
                 const existingCust = customers.find(c =>
                     normalizeIndianPhone(c.phone) === cleanPhone &&
                     c.name && c.name.trim().toLowerCase() === customerName.trim().toLowerCase()
                 );
-
                 if (existingCust) {
                     customerId = existingCust.id;
                     await api.updateCustomer({
@@ -489,7 +524,7 @@ export default function ProformaInvoice() {
                         name: customerName.trim(),
                         phone: cleanPhone,
                         address: billingAddress.trim() || existingCust.address || ''
-                    });
+                    }).catch(() => {});
                 } else {
                     customerId = uuidv4();
                     await api.createCustomer({
@@ -497,29 +532,11 @@ export default function ProformaInvoice() {
                         name: customerName.trim(),
                         phone: cleanPhone,
                         address: billingAddress.trim(),
-                        created_at: now
+                        created_at: new Date().toISOString()
                     });
                 }
-
-                complaintId = uuidv4();
-                const complaintPayload = {
-                    id: complaintId,
-                    customer_id: customerId,
-                    item_name: quoteTitle.trim() || (isSales ? 'Custom Desktop PC Build' : 'Device Repair Estimate'),
-                    serial_no: '—',
-                    issue: warrantyNotes.trim() || (isSales ? DEFAULT_SALES_NOTE : DEFAULT_REPAIR_NOTE),
-                    status: isSales ? 'Quotation' : 'Pending',
-                    service_type: isSales ? 'Sales' : 'In-Shop',
-                    service_mode: isSales ? 'Direct Sale / Delivery' : 'On Center',
-                    is_device_intaken: isSales ? 0 : 1,
-                    created_at: now,
-                    created_by: user?.username || 'admin'
-                };
-                jobRecord = await api.createComplaint(complaintPayload);
-                csrCode = jobRecord.csr_number ? jobRecord.csr_number.replace('#', '') : Math.floor(1000 + Math.random() * 9000);
             }
 
-            const proformaNo = `PI-${year}-${csrCode}`;
             const serializedLines = validLines.map(l => ({
                 id: l.inventoryId || undefined,
                 name: l.name.trim(),
@@ -533,60 +550,93 @@ export default function ProformaInvoice() {
                 total: l.total
             }));
 
-            const invoicePayload = {
-                id: uuidv4(),
-                complaint_id: complaintId,
-                receipt_number: `INV-${csrCode}`,
-                proforma_number: proformaNo,
-                service_fees: 0,
-                part_costs: summary.subtotal,
-                taxable_amount: summary.subtotal,
-                gst_rate: validLines[0]?.gstPct ?? 18,
+            const payload = {
+                linked_csr_id: linkedJob?.id || null,
+                linked_csr_number: linkedJob?.csr_number || null,
+                customer_id: customerId,
+                customer_name: customerName.trim(),
+                customer_phone: cleanPhone,
+                customer_gstin: customerGstin.trim() || null,
+                billing_address: billingAddress.trim() || null,
+                place_of_supply: placeOfSupply,
+                quote_type: quoteType,
+                subject_title: quoteTitle.trim() || (quoteType === 'sales' ? 'Custom Desktop PC Build' : 'Device Repair Estimate'),
+                warranty_notes: warrantyNotes.trim(),
+                items: serializedLines,
+                gst_inclusive: pricesIncludeGst,
                 gst_type: summary.totalTax === 0 ? 'NONE' : (isInterState ? 'IGST' : 'CGST_SGST'),
+                taxable_amount: summary.subtotal,
                 cgst_amount: summary.cgst,
                 sgst_amount: summary.sgst,
                 igst_amount: summary.igst,
                 round_off: summary.roundOff,
-                gst_inclusive: pricesIncludeGst,
-                place_of_supply: placeOfSupply,
-                notes: warrantyNotes.trim(),
                 grand_total: summary.grandTotal,
-                total: summary.grandTotal,
-                spares: JSON.stringify(serializedLines),
-                customer_gstin: customerGstin.trim() || null,
-                invoice_type: isSales ? 'SALES_PROFORMA' : 'PROFORMA',
-                warranty: warrantyNotes.trim(),
-                created_at: now
+                status: mode === 'draft' ? 'Draft' : 'Issued',
+                created_by: user?.username || 'admin'
             };
 
-            await api.createInvoice(invoicePayload);
+            let savedRecord;
+            if (editingPiId) {
+                savedRecord = await api.updateProformaInvoice(editingPiId, payload);
+            } else {
+                savedRecord = await api.createProformaInvoice(payload);
+                setEditingPiId(savedRecord.id);
+                setEditingPiNumber(savedRecord.pi_number);
+            }
 
-            const pkg = {
+            const printPkg = {
+                piRecord: savedRecord,
                 job: {
-                    ...jobRecord,
-                    service_type: isSales ? 'Sales' : 'In-Shop',
-                    is_device_intaken: isSales ? 0 : 1,
-                    created_at: jobRecord.created_at || now
+                    id: linkedJob?.id || savedRecord.id,
+                    csr_number: linkedJob?.csr_number || savedRecord.linked_csr_number || null,
+                    isStandaloneProforma: !linkedJob?.id,
+                    item_name: savedRecord.subject_title,
+                    issue: savedRecord.warranty_notes,
+                    service_type: quoteType === 'sales' ? 'Sales' : 'In-Shop',
+                    service_mode: quoteType === 'sales' ? 'Direct Sale / Delivery' : 'On Center',
+                    is_device_intaken: quoteType === 'sales' ? 0 : 1,
+                    created_by: savedRecord.created_by || user?.username || 'admin',
+                    created_at: savedRecord.created_at
                 },
                 customer: {
                     id: customerId,
-                    name: customerName.trim(),
-                    phone: cleanPhone,
-                    address: billingAddress.trim(),
-                    gstin: customerGstin.trim()
+                    name: savedRecord.customer_name,
+                    phone: savedRecord.customer_phone,
+                    address: savedRecord.billing_address || '',
+                    gstin: savedRecord.customer_gstin || ''
                 },
-                invoice: invoicePayload,
+                invoice: {
+                    pi_number: savedRecord.pi_number,
+                    proforma_number: savedRecord.pi_number,
+                    service_fees: 0,
+                    part_costs: summary.subtotal,
+                    taxable_amount: summary.subtotal,
+                    gst_rate: validLines[0]?.gstPct ?? 18,
+                    gst_type: payload.gst_type,
+                    gst_inclusive: pricesIncludeGst,
+                    place_of_supply: placeOfSupply,
+                    cgst_amount: summary.cgst,
+                    sgst_amount: summary.sgst,
+                    igst_amount: summary.igst,
+                    round_off: summary.roundOff,
+                    grand_total: summary.grandTotal,
+                    total: summary.grandTotal,
+                    spares: JSON.stringify(serializedLines),
+                    customer_gstin: savedRecord.customer_gstin,
+                    invoice_type: quoteType === 'sales' ? 'SALES_PROFORMA' : 'PROFORMA',
+                    notes: savedRecord.warranty_notes
+                },
                 lines: serializedLines
             };
 
-            setSavedPackage(pkg);
+            setSavedPackage(printPkg);
             if (mode === 'draft') {
-                setDraftToast(`Draft saved successfully (${proformaNo} • ${formatINR(summary.grandTotal)})`);
+                setStatusBanner(`Draft saved: ${savedRecord.pi_number} • ${formatINR(summary.grandTotal)}`);
             }
-            return pkg;
+            return printPkg;
         } catch (err) {
             console.error(err);
-            setError('Could not save quotation: ' + err.message);
+            setError('Could not save Proforma Invoice: ' + err.message);
             return null;
         } finally {
             setSaving(false);
@@ -594,12 +644,12 @@ export default function ProformaInvoice() {
     };
 
     const handlePreviewAndPrint = async () => {
-        const pkg = await persistQuotation('print');
+        const pkg = await persistProforma('print');
         if (pkg) setShowPrintModal(true);
     };
 
     const handleWhatsApp = async () => {
-        const pkg = await persistQuotation('whatsapp');
+        const pkg = await persistProforma('whatsapp');
         if (!pkg) return;
 
         const shop = printConfig.shopName || 'Hypertech Digital';
@@ -609,13 +659,13 @@ export default function ProformaInvoice() {
 
         const msg = [
             `*${shop} — Proforma Quotation*`,
-            `Quotation #: *${pkg.invoice.proforma_number}*`,
+            `Quotation #: *${pkg.invoice.pi_number}*`,
             `Customer: ${pkg.customer.name}`,
-            `For: ${quoteTitle.trim() || 'Hardware / Service Estimate'}`,
-            ``,
+            `For: ${pkg.job.item_name}`,
+            '',
             `*Items & Charges:*`,
             itemsText,
-            ``,
+            '',
             `Subtotal: ${formatINR(summary.subtotal)}`,
             summary.totalTax > 0
                 ? (isInterState
@@ -623,7 +673,7 @@ export default function ProformaInvoice() {
                     : `CGST + SGST: ${formatINR(summary.cgst + summary.sgst)}`)
                 : null,
             `*Grand Total: ${formatINR(summary.grandTotal)}*`,
-            ``,
+            '',
             warrantyNotes.trim() ? `Note: ${warrantyNotes.trim()}` : null
         ].filter(Boolean).join('\n');
 
@@ -631,18 +681,54 @@ export default function ProformaInvoice() {
     };
 
     const handleSaveDraft = async () => {
-        await persistQuotation('draft');
+        await persistProforma('draft');
+    };
+
+    const handleConvertToCsr = async () => {
+        let piId = editingPiId;
+        if (!piId) {
+            const pkg = await persistProforma('draft');
+            if (!pkg) return;
+            piId = pkg.piRecord.id;
+        }
+        if (!window.confirm('Convert this standalone Proforma Invoice into an active Service Request (CSR) for device intake?')) {
+            return;
+        }
+        setConverting(true);
+        try {
+            const res = await api.convertProformaToCsr(piId, user?.username || 'admin');
+            setLinkedJob(res.serviceRequest);
+            setStatusBanner(`Converted to Service Request CSR #${res.serviceRequest.csr_number} and linked to ${res.proforma.pi_number}`);
+        } catch (err) {
+            setError('Failed to convert to CSR: ' + err.message);
+        } finally {
+            setConverting(false);
+        }
     };
 
     const phoneValid = phone.length === 10 && isValidIndianPhone(phone);
 
     return (
         <div className="counter-page">
-            <TopTabHeader
-                activeTab="proforma"
-                title="New Proforma Invoice (GST)"
-                subtitle="Create a clean GST quotation for repair estimates or custom PC / hardware sales."
-            />
+            {/* Dedicated Standalone Header */}
+            <div className="counter-page-header non-print" style={{ marginBottom: '1.35rem' }}>
+                <div>
+                    <h1 style={{ margin: 0, fontSize: '1.6rem', fontWeight: 700, color: '#0f172a', letterSpacing: '-0.02em' }}>
+                        {editingPiNumber ? `Edit Proforma Invoice — ${editingPiNumber}` : 'New Proforma Invoice (GST)'}
+                    </h1>
+                    <p style={{ margin: '3px 0 0 0', color: '#64748b', fontSize: '0.9rem' }}>
+                        Create a standalone GST quotation or link an existing CSR device intake.
+                    </p>
+                </div>
+                <button
+                    type="button"
+                    onClick={() => navigate('/proforma-invoices')}
+                    className="counter-back-btn"
+                >
+                    <ArrowLeft size={16} />
+                    <span>Back to Proforma Invoices</span>
+                </button>
+            </div>
 
             {error && (
                 <div className="non-print" style={{
@@ -663,7 +749,7 @@ export default function ProformaInvoice() {
                 </div>
             )}
 
-            {draftToast && (
+            {statusBanner && (
                 <div className="non-print" style={{
                     background: '#ecfdf5',
                     border: '1px solid #a7f3d0',
@@ -674,29 +760,44 @@ export default function ProformaInvoice() {
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'space-between',
+                    flexWrap: 'wrap',
                     gap: '10px',
                     fontWeight: 600,
                     fontSize: '0.92rem'
                 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                         <CheckCircle2 size={18} />
-                        <span>{draftToast}</span>
+                        <span>{statusBanner}</span>
                     </div>
-                    <button
-                        type="button"
-                        className="btn-sky"
-                        style={{ padding: '0.45rem 0.9rem', fontSize: '0.82rem' }}
-                        onClick={() => setShowPrintModal(true)}
-                    >
-                        <Printer size={14} /> Open A4 Print
-                    </button>
+                    <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                        {!linkedJob && editingPiId && (
+                            <button
+                                type="button"
+                                className="btn-soft"
+                                style={{ padding: '0.45rem 0.85rem', fontSize: '0.82rem', background: '#fff' }}
+                                onClick={handleConvertToCsr}
+                                disabled={converting}
+                            >
+                                <ArrowRightCircle size={15} /> {converting ? 'Converting...' : 'Convert to Service Request'}
+                            </button>
+                        )}
+                        {savedPackage && (
+                            <button
+                                type="button"
+                                className="btn-sky"
+                                style={{ padding: '0.45rem 0.9rem', fontSize: '0.82rem' }}
+                                onClick={() => setShowPrintModal(true)}
+                            >
+                                <Printer size={14} /> Open A4 Print
+                            </button>
+                        )}
+                    </div>
                 </div>
             )}
 
             {/* ── STEP 1: QUICK AUTO-FILL BAR (SINGLE COMPACT STRIP) ── */}
             <div className="counter-card non-print" style={{ padding: '1rem 1.25rem' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', flexWrap: 'wrap', justifyContent: 'space-between' }}>
-                    {/* Unified Search Input */}
                     <div style={{ flex: '1 1 380px', position: 'relative' }}>
                         <Search size={17} color="#0EA5E9" style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }} />
                         <input
@@ -706,7 +807,7 @@ export default function ProformaInvoice() {
                             onChange={e => { setQuickSearch(e.target.value); setShowQuickResults(true); }}
                             placeholder="🔍 Search existing CSR #, Customer Phone, or Name to auto-fill (or leave blank for a new quote)"
                             className="counter-input"
-                            style={{ paddingLeft: '2.45rem', paddingRight: linkedJob ? '9rem' : '0.9rem' }}
+                            style={{ paddingLeft: '2.45rem', paddingRight: linkedJob ? '9.5rem' : '0.9rem' }}
                         />
                         {linkedJob && (
                             <span style={{
@@ -725,7 +826,7 @@ export default function ProformaInvoice() {
                                 alignItems: 'center',
                                 gap: '5px'
                             }}>
-                                CSR #{linkedJob.csr_number}
+                                Linked CSR #{linkedJob.csr_number}
                                 <X size={13} style={{ cursor: 'pointer' }} onClick={() => setLinkedJob(null)} />
                             </span>
                         )}
@@ -733,17 +834,17 @@ export default function ProformaInvoice() {
                         {showQuickResults && (
                             <div className="counter-dropdown">
                                 <div style={{ padding: '6px 12px', fontSize: '0.75rem', fontWeight: 700, color: '#0284c7', background: '#f0f9ff', borderBottom: '1px solid #e0f2fe', display: 'flex', justifyContent: 'space-between' }}>
-                                    <span>Select an active CSR ticket or customer to auto-fill</span>
+                                    <span>Optionally link an active CSR ticket or fill a saved customer</span>
                                     <span style={{ cursor: 'pointer', color: '#64748b' }} onClick={() => setShowQuickResults(false)}>Close ✕</span>
                                 </div>
                                 {quickSearchMatches.jobs.length === 0 && quickSearchMatches.customers.length === 0 ? (
                                     <div style={{ padding: '12px', fontSize: '0.84rem', color: '#64748b', textAlign: 'center' }}>
-                                        No matching records found — just enter Customer details below.
+                                        No matching records found — enter Customer details below for a standalone quote.
                                     </div>
                                 ) : (
                                     <>
                                         {quickSearchMatches.jobs.map(j => (
-                                            <div key={j.id} className="counter-dropdown-item" onClick={() => handleSelectJob(j)}>
+                                            <div key={j.id} className="counter-dropdown-item" onClick={() => applyCsrPrefill(j)}>
                                                 <div>
                                                     <div style={{ fontWeight: 700, color: '#0f172a' }}>
                                                         <span style={{ color: '#0EA5E9', fontFamily: 'monospace', marginRight: '6px' }}>#{j.csr_number || 'CSR'}</span>
@@ -773,7 +874,6 @@ export default function ProformaInvoice() {
                         )}
                     </div>
 
-                    {/* Subtle Quote Type Selector */}
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                         <span style={{ fontSize: '0.82rem', fontWeight: 600, color: '#64748b' }}>Quote Type:</span>
                         <div className="counter-segmented">
@@ -799,7 +899,6 @@ export default function ProformaInvoice() {
             {/* ── STEP 2: CLEAN 2-COLUMN CUSTOMER & SUBJECT CARD ── */}
             <div className="counter-card non-print">
                 <div className="counter-grid-2">
-                    {/* Left: Customer */}
                     <div>
                         <div className="counter-card-header" style={{ marginBottom: '0.9rem', paddingBottom: '0.6rem' }}>
                             <h2 className="counter-card-title">
@@ -854,7 +953,6 @@ export default function ProformaInvoice() {
                             />
                         </div>
 
-                        {/* Progressive Disclosure for GSTIN & Billing Address */}
                         <div>
                             <button
                                 type="button"
@@ -910,7 +1008,6 @@ export default function ProformaInvoice() {
                         </div>
                     </div>
 
-                    {/* Right: Device / Quote Title */}
                     <div>
                         <div className="counter-card-header" style={{ marginBottom: '0.9rem', paddingBottom: '0.6rem' }}>
                             <h2 className="counter-card-title">
@@ -949,12 +1046,9 @@ export default function ProformaInvoice() {
             {/* ── STEP 3: SIMPLE LINE-ITEM BUILDER ── */}
             <div className="counter-card non-print">
                 <div className="counter-card-header">
-                    <h2 className="counter-card-title">
-                        Items &amp; Charges
-                    </h2>
+                    <h2 className="counter-card-title">Items &amp; Charges</h2>
 
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
-                        {/* Show / Hide HSN Codes Toggle */}
                         <button
                             type="button"
                             className="counter-toggle-link"
@@ -963,7 +1057,6 @@ export default function ProformaInvoice() {
                             {showHsnCol ? 'Hide HSN/SAC' : '+ Show HSN/SAC'}
                         </button>
 
-                        {/* Prices Include GST vs Add GST Extra */}
                         <div className="counter-segmented">
                             <button
                                 type="button"
@@ -983,7 +1076,6 @@ export default function ProformaInvoice() {
                     </div>
                 </div>
 
-                {/* Spreadsheet Table */}
                 <div className="table-responsive" style={{ overflow: 'visible' }}>
                     <table className="line-items-table">
                         <thead>
@@ -1180,6 +1272,11 @@ export default function ProformaInvoice() {
                     Total Payable: <b style={{ fontSize: '1.15rem', color: '#0f172a', marginLeft: '4px' }}>{formatINR(summary.grandTotal)}</b>
                 </div>
                 <div style={{ display: 'flex', gap: '0.65rem', flexWrap: 'wrap' }}>
+                    {!linkedJob && (
+                        <button type="button" onClick={handleConvertToCsr} disabled={saving || converting} className="btn-soft" title="Convert standalone quotation to an active Service Request (CSR)">
+                            <ArrowRightCircle size={17} /> {converting ? 'Converting...' : 'Convert to CSR'}
+                        </button>
+                    )}
                     <button type="button" onClick={handleSaveDraft} disabled={saving} className="btn-soft">
                         <Save size={17} /> Save Draft
                     </button>

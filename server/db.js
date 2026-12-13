@@ -350,6 +350,138 @@ function ensureInitialized() {
                     console.error("Error adding extended invoice columns:", err.message);
                 }
 
+                // Create dedicated proforma_invoices table (independent of service requests / complaints)
+                await pool.query(`
+                    CREATE TABLE IF NOT EXISTS proforma_invoices (
+                        id TEXT PRIMARY KEY,
+                        pi_number TEXT UNIQUE NOT NULL,
+                        linked_csr_id TEXT REFERENCES complaints(id) ON DELETE SET NULL,
+                        linked_csr_number TEXT,
+                        customer_id TEXT REFERENCES customers(id) ON DELETE SET NULL,
+                        customer_name TEXT NOT NULL,
+                        customer_phone TEXT NOT NULL,
+                        customer_gstin TEXT,
+                        billing_address TEXT,
+                        place_of_supply TEXT DEFAULT 'Kerala',
+                        quote_type TEXT DEFAULT 'service',
+                        subject_title TEXT NOT NULL,
+                        warranty_notes TEXT,
+                        items TEXT NOT NULL DEFAULT '[]',
+                        gst_inclusive BOOLEAN DEFAULT FALSE,
+                        gst_type TEXT DEFAULT 'CGST_SGST',
+                        taxable_amount REAL DEFAULT 0,
+                        cgst_amount REAL DEFAULT 0,
+                        sgst_amount REAL DEFAULT 0,
+                        igst_amount REAL DEFAULT 0,
+                        round_off REAL DEFAULT 0,
+                        grand_total REAL DEFAULT 0,
+                        status TEXT DEFAULT 'Issued',
+                        converted_csr_id TEXT,
+                        converted_csr_number TEXT,
+                        created_by TEXT DEFAULT 'admin',
+                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                    );
+                `);
+
+                // Create a view alias `service_requests` over `complaints` for clean separation
+                try {
+                    await pool.query(`
+                        CREATE OR REPLACE VIEW service_requests AS
+                        SELECT * FROM complaints
+                        WHERE COALESCE(status, '') <> 'Quotation'
+                          AND COALESCE(service_type, '') <> 'Sales';
+                    `);
+                } catch (err) {
+                    console.error("Error creating service_requests view:", err.message);
+                }
+
+                // Migrate any legacy Quotation / Sales rows from complaints + invoices into proforma_invoices
+                try {
+                    const legacyQuotes = await pool.query(`
+                        SELECT c.*, cust.name as cust_name, cust.phone as cust_phone, cust.address as cust_address,
+                               inv.proforma_number, inv.taxable_amount, inv.cgst_amount, inv.sgst_amount,
+                               inv.igst_amount, inv.round_off, inv.grand_total, inv.total, inv.spares,
+                               inv.gst_type, inv.gst_inclusive, inv.place_of_supply, inv.notes,
+                               inv.customer_gstin, inv.service_fees, inv.gst_rate
+                        FROM complaints c
+                        LEFT JOIN customers cust ON c.customer_id = cust.id
+                        LEFT JOIN invoices inv ON inv.complaint_id = c.id
+                        WHERE c.status = 'Quotation' OR c.service_type = 'Sales'
+                    `);
+
+                    if (legacyQuotes.rows.length > 0) {
+                        for (let idx = 0; idx < legacyQuotes.rows.length; idx++) {
+                            const row = legacyQuotes.rows[idx];
+                            const yr = new Date(row.created_at || Date.now()).getFullYear();
+                            let piNum = row.proforma_number;
+                            if (!piNum) {
+                                piNum = `PI-${yr}-${String(idx + 1).padStart(3, '0')}`;
+                            }
+                            const existPi = await pool.query('SELECT id FROM proforma_invoices WHERE pi_number = $1 OR id = $2', [piNum, row.id]);
+                            if (existPi.rows.length > 0) {
+                                piNum = `PI-${yr}-${Date.now().toString().slice(-4)}${idx}`;
+                            }
+
+                            let parsedItems = [];
+                            if (parseFloat(row.service_fees) > 0) {
+                                parsedItems.push({
+                                    name: 'Service / Assembly Labor Charge',
+                                    hsn: '998713',
+                                    qty: 1,
+                                    unit_price: parseFloat(row.service_fees),
+                                    gst_rate: parseFloat(row.gst_rate ?? 18),
+                                    taxable: parseFloat(row.service_fees),
+                                    tax: (parseFloat(row.service_fees) * parseFloat(row.gst_rate ?? 18)) / 100,
+                                    total: parseFloat(row.service_fees) * (1 + parseFloat(row.gst_rate ?? 18) / 100)
+                                });
+                            }
+                            if (row.spares && row.spares.startsWith('[')) {
+                                try {
+                                    const arr = JSON.parse(row.spares);
+                                    if (Array.isArray(arr)) parsedItems = [...parsedItems, ...arr];
+                                } catch {}
+                            }
+
+                            await pool.query(`
+                                INSERT INTO proforma_invoices (
+                                    id, pi_number, linked_csr_id, linked_csr_number, customer_id,
+                                    customer_name, customer_phone, customer_gstin, billing_address, place_of_supply,
+                                    quote_type, subject_title, warranty_notes, items, gst_inclusive, gst_type,
+                                    taxable_amount, cgst_amount, sgst_amount, igst_amount, round_off, grand_total,
+                                    status, created_by, created_at, updated_at
+                                ) VALUES (
+                                    $1, $2, NULL, NULL, $3,
+                                    $4, $5, $6, $7, $8,
+                                    $9, $10, $11, $12, $13, $14,
+                                    $15, $16, $17, $18, $19, $20,
+                                    'Issued', $21, $22, $22
+                                ) ON CONFLICT (id) DO NOTHING
+                            `, [
+                                row.id, piNum, row.customer_id,
+                                row.cust_name || 'Customer', row.cust_phone || '', row.customer_gstin || null,
+                                row.cust_address || null, row.place_of_supply || 'Kerala',
+                                'sales', row.item_name || 'Quotation', row.notes || row.issue || '',
+                                JSON.stringify(parsedItems), Boolean(row.gst_inclusive), row.gst_type || 'CGST_SGST',
+                                parseFloat(row.taxable_amount) || 0, parseFloat(row.cgst_amount) || 0,
+                                parseFloat(row.sgst_amount) || 0, parseFloat(row.igst_amount) || 0,
+                                parseFloat(row.round_off) || 0, parseFloat(row.grand_total || row.total) || 0,
+                                row.created_by || 'admin', row.created_at || new Date().toISOString()
+                            ]);
+
+                            // Remove migrated Quotation/Sales entry from complaints & child tables
+                            await pool.query('DELETE FROM invoices WHERE complaint_id = $1', [row.id]);
+                            await pool.query('DELETE FROM service_records WHERE complaint_id = $1', [row.id]);
+                            await pool.query('DELETE FROM status_logs WHERE complaint_id = $1', [row.id]);
+                            await pool.query('DELETE FROM notifications WHERE complaint_id = $1', [row.id]);
+                            await pool.query('DELETE FROM complaints WHERE id = $1', [row.id]);
+                        }
+                        console.log(`Migrated ${legacyQuotes.rows.length} legacy quotation(s) into proforma_invoices.`);
+                    }
+                } catch (err) {
+                    console.error("Error migrating legacy quotations:", err.message);
+                }
+
                 // Initialize default admin
                 const adminUserRes = await pool.query('SELECT * FROM users WHERE username = $1', ['admin']);
                 if (adminUserRes.rows.length === 0) {

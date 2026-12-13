@@ -1,14 +1,15 @@
 import { useState, useEffect } from 'react';
 import { api } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
-import { useLocation } from 'react-router-dom';
-import { Search, Filter, Printer, FileText, X, Eye } from 'lucide-react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { Search, Filter, Printer, FileText, X, Eye, Plus } from 'lucide-react';
 import JobDetailModal from '../components/JobDetailModal';
 import A4PrintModal from '../components/A4PrintModal';
 
 export default function Requests() {
     const { user } = useAuth();
     const location = useLocation();
+    const navigate = useNavigate();
     const [requests, setRequests] = useState([]);
     const [searchQuery, setSearchQuery] = useState('');
     const [statusFilter, setStatusFilter] = useState('All');
@@ -58,8 +59,10 @@ export default function Requests() {
         }
     }, [location.state]);
 
-    // Filter requests
+    // Filter requests (strictly CSR device intakes, never Quotations/Sales)
     const filteredRequests = requests.filter(req => {
+        if (req.status === 'Quotation' || req.service_type === 'Sales') return false;
+
         const query = searchQuery.trim().toLowerCase();
         const matchesSearch = !query || 
             (req.customerName && req.customerName.toLowerCase().includes(query)) ||
@@ -73,11 +76,9 @@ export default function Requests() {
         let matchesMode = true;
         if (modeFilter !== 'All') {
             if (modeFilter === 'In-Shop') {
-                matchesMode = req.service_type !== 'On-Site' && req.service_mode !== 'Onsite' && req.service_type !== 'Sales';
+                matchesMode = req.service_type !== 'On-Site' && req.service_mode !== 'Onsite';
             } else if (modeFilter === 'On-Site') {
                 matchesMode = req.service_type === 'On-Site' || req.service_mode === 'Onsite';
-            } else if (modeFilter === 'Sales') {
-                matchesMode = req.service_type === 'Sales' || req.status === 'Quotation' || req.is_device_intaken === 0;
             }
         }
 
@@ -205,9 +206,16 @@ export default function Requests() {
                             <FileText size={16} color="#35a7e6" />
                             Pending Book (PDF)
                         </button>
-                        <div style={{ background: '#f6f3eb', padding: '0.5rem 1rem', borderRadius: '4px', fontSize: '0.9rem', border: '1px solid var(--border-color)' }}>
-                            Total Records: <span style={{ color: '#35a7e6', fontWeight: 'bold' }}>{filteredRequests.length}</span>
+                        <div style={{ background: '#ffffff', padding: '0.5rem 1rem', borderRadius: '8px', fontSize: '0.9rem', border: '1px solid var(--border-color)' }}>
+                            Total Records: <span style={{ color: '#0EA5E9', fontWeight: 'bold' }}>{filteredRequests.length}</span>
                         </div>
+                        <button
+                            type="button"
+                            onClick={() => navigate('/service-requests/new')}
+                            className="btn-sky"
+                        >
+                            <Plus size={18} /> New Service Request
+                        </button>
                     </div>
                 </div>
 
@@ -268,7 +276,6 @@ export default function Requests() {
                             }}
                         >
                             <option value="All">All Statuses</option>
-                            <option value="Quotation">Quotation / Proforma</option>
                             <option value="Pending">Pending</option>
                             <option value="In Progress">In Progress</option>
                             <option value="Intaken">Intaken</option>
@@ -281,6 +288,7 @@ export default function Requests() {
                             <option value="Warranty">Warranty</option>
                             <option value="Delivered">Delivered</option>
                             <option value="Returned">Returned</option>
+                            <option value="Cancelled">Cancelled</option>
                         </select>
                     </div>
 
@@ -301,10 +309,9 @@ export default function Requests() {
                                 margin: 0
                             }}
                         >
-                            <option value="All">All Service & Sales Types</option>
+                            <option value="All">All Service Modes</option>
                             <option value="In-Shop">In-Shop Service</option>
                             <option value="On-Site">On-Site Service</option>
-                            <option value="Sales">Sales & Proforma Quotations</option>
                         </select>
                     </div>
 

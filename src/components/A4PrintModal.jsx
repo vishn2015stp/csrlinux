@@ -111,8 +111,9 @@ export default function A4PrintModal({
     const todayStr = new Date().toLocaleDateString('en-GB').replace(/\//g, '-');
     const validUntilDate = new Date(Date.now() + 15 * 24 * 60 * 60 * 1000).toLocaleDateString('en-GB').replace(/\//g, '-');
 
-    const csrNumber = job.csr_number || (job.id ? job.id.split('-')[0].toUpperCase() : 'PENDING');
-    const proformaNo = invoice.proforma_number || `PI-${new Date().getFullYear()}-${csrNumber.replace('#', '')}`;
+    const hasLinkedCsr = Boolean(job.csr_number);
+    const csrNumber = job.csr_number || (job.id && !job.isStandaloneProforma ? job.id.split('-')[0].toUpperCase() : 'STANDALONE');
+    const proformaNo = invoice.pi_number || invoice.proforma_number || `PI-${new Date().getFullYear()}-${csrNumber.replace('#', '')}`;
     const receiptNo = invoice.receipt_number || `INV-${csrNumber.replace('#', '')}`;
 
     const shopName = config.shopName || 'Hypertech Digital';
@@ -140,23 +141,27 @@ export default function A4PrintModal({
             {/* Top Toolbar (Non-print) */}
             <div className="a4-modal-toolbar non-print">
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                    <span style={{ color: '#94a3b8', fontSize: '0.85rem', fontWeight: 'bold', marginRight: '6px' }}>DOCUMENT TYPE:</span>
-                    <button
-                        type="button"
-                        onClick={() => setDocType('service_report')}
-                        style={{
-                            background: docType === 'service_report' ? 'var(--accent)' : 'rgba(255,255,255,0.08)',
-                            color: docType === 'service_report' ? '#000' : '#e2e8f0',
-                            border: '1px solid ' + (docType === 'service_report' ? 'var(--accent)' : '#475569'),
-                            padding: '6px 14px',
-                            borderRadius: '4px',
-                            cursor: 'pointer',
-                            fontWeight: '600',
-                            fontSize: '0.85rem'
-                        }}
-                    >
-                        📋 Service Report
-                    </button>
+                    {!job.isStandaloneProforma && (
+                        <>
+                            <span style={{ color: '#94a3b8', fontSize: '0.85rem', fontWeight: 'bold', marginRight: '6px' }}>DOCUMENT TYPE:</span>
+                            <button
+                                type="button"
+                                onClick={() => setDocType('service_report')}
+                                style={{
+                                    background: docType === 'service_report' ? 'var(--accent)' : 'rgba(255,255,255,0.08)',
+                                    color: docType === 'service_report' ? '#000' : '#e2e8f0',
+                                    border: '1px solid ' + (docType === 'service_report' ? 'var(--accent)' : '#475569'),
+                                    padding: '6px 14px',
+                                    borderRadius: '4px',
+                                    cursor: 'pointer',
+                                    fontWeight: '600',
+                                    fontSize: '0.85rem'
+                                }}
+                            >
+                                📋 Service Report
+                            </button>
+                        </>
+                    )}
                     <button
                         type="button"
                         onClick={() => setDocType('proforma')}
@@ -171,7 +176,7 @@ export default function A4PrintModal({
                             fontSize: '0.85rem'
                         }}
                     >
-                        💼 Proforma Invoice (GST)
+                        🧾 Proforma Invoice (GST)
                     </button>
                 </div>
 
@@ -281,7 +286,11 @@ export default function A4PrintModal({
                 }}>
                     <div>
                         <div><b>{isSalesQuotation ? 'Quotation / Proforma #:' : (docType === 'proforma' ? 'Proforma Invoice #:' : 'Receipt #:')}</b> {docType === 'proforma' ? proformaNo : receiptNo}</div>
-                        <div><b>Ref CSR #:</b> #{csrNumber}</div>
+                        {hasLinkedCsr ? (
+                            <div><b>Ref CSR #:</b> #{csrNumber}</div>
+                        ) : (
+                            <div><b>Reference:</b> Standalone Quotation</div>
+                        )}
                         <div><b>Date of Issue:</b> {todayStr}</div>
                         {docType === 'proforma' && <div><b>Valid Until:</b> {validUntilDate}</div>}
                     </div>

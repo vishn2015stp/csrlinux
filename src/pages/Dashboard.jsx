@@ -117,14 +117,16 @@ export default function Dashboard() {
                 }
             });
 
-            const complaints = (statsData.complaints || []).map(c => ({
-                ...c,
-                latest_update: latestUpdates[c.id] || new Date(c.created_at).getTime()
-            })).sort((a, b) => {
-                const aNum = parseInt(a.csr_number) || 0;
-                const bNum = parseInt(b.csr_number) || 0;
-                return bNum - aNum;
-            });
+            const complaints = (statsData.complaints || [])
+                .filter(c => c.status !== 'Quotation' && c.service_type !== 'Sales')
+                .map(c => ({
+                    ...c,
+                    latest_update: latestUpdates[c.id] || new Date(c.created_at).getTime()
+                })).sort((a, b) => {
+                    const aNum = parseInt(a.csr_number) || 0;
+                    const bNum = parseInt(b.csr_number) || 0;
+                    return bNum - aNum;
+                });
             setAllComplaints(complaints);
 
             const pending = complaints.filter(c => c.status !== 'Delivered' && c.status !== 'Completed' && c.status !== 'Returned');
